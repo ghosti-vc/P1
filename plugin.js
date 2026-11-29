@@ -484,4 +484,4 @@ export async function resolve(ref) {
   }
   if (alternatives.length) out.alternatives = alternatives;
   return out;
-}
+} 
