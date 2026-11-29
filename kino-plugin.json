@@ -1,24 +1,24 @@
 {
-  "id": "playlatam",
-  "name": "PlayLatam",
-  "version": "1.0.2",
-  "apiVersion": 4,
+  "id": "pelismxl",
+  "name": "PelisMXL",
+  "version": "0.2.2",
+  "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "Películas y series de PlayLatam, con su catálogo y sus reproductores.",
-  "author": "Ghosti-vc",
-  "hosts": ["playlatam.site"],
-  "streamHosts": "any",
-  "capabilities": ["home", "search", "episodes", "resolve", "download"],
+  "author": "ghosti-vc",
+  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL. Necesita el proxy en Termux.",
   "categories": ["movies", "series"],
-  "discoverable": true,
+  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com"],
+  "fetchHosts": "any",
+  "streamHosts": "any",
+  "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
+    { "key": "estado", "type": "status" },
     {
-      "key": "llave",
-      "label": "Llave de PlayLatam",
-      "labelEn": "PlayLatam key",
-      "type": "password"
+      "key": "proxy",
+      "type": "url",
+      "label": "Proxy en el celular",
+      "hint": "http://192.168.1.50:9223, si el servidor bloquea la conexión"
     }
-  ],
-  "color": "#E0393E"
+  ]
 }
