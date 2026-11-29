@@ -1,7 +1,7 @@
 {
   "id": "playlatam",
   "name": "PlayLatam",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 4,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -12,6 +12,10 @@
   "capabilities": ["home", "search", "episodes", "resolve", "download"],
   "categories": ["movies", "series"],
   "discoverable": true,
-  "secrets": [{ "name": "llave" }],
+  "secrets": {
+    "llave": {
+      "seal": "PEGA_AQUI_EL_TEXTO_kino-sealed:v1:..."
+    }
+  },
   "color": "#E0393E"
 }
