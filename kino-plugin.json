@@ -1,7 +1,7 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -21,11 +21,12 @@
     },
     {
       "key": "proxy",
-      "type": "url",
+      "type": "text",
       "label": "Proxy en el celular",
       "labelEn": "Proxy on the phone",
-      "hint": "http://192.168.1.50:9223, si el servidor bloquea la conexión",
-      "hintEn": "http://192.168.1.50:9223, if the server blocks the connection"
+      "default": "http://127.0.0.1:9223",
+      "hint": "Solo cámbialo si usas otra dirección",
+      "hintEn": "Change it only if you use another address"
     }
   ]
 }
