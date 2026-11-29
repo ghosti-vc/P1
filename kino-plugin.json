@@ -1,24 +1,17 @@
 {
-  "id": "pelisjuanita-canales",
-  "name": "Pelisjuanita TV",
-  "description": "Canales de TV en vivo de Pelisjuanita, gratis y sin cuenta.",
-  "author": "ghosti-vc",
-  "version": "1.6.2",
-  "apiVersion": 24,
+  "id": "playlatam",
+  "name": "PlayLatam",
+  "version": "1.0.0",
+  "apiVersion": 4,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "capabilities": ["home", "search", "resolve", "channels", "drm", "screen"],
-  "screen": {
-    "label": "Diagnóstico",
-    "labelEn": "Diagnostics",
-    "icon": "live_tv",
-    "menuOpens": "screen",
-    "opensFrom": ["menu"],
-    "settingsIn": "screen"
-  },
-  "browser": true,
-  "hosts": ["pelisjuanita.com", "chromecast.cvattv.com.ar"],
-  "fetchHosts": "any",
+  "description": "Películas y series de PlayLatam, con su catálogo y sus reproductores.",
+  "author": "Ghosti-vc",
+  "hosts": ["playlatam.site"],
   "streamHosts": "any",
-  "liveStreamHosts": "any"
+  "capabilities": ["home", "search", "episodes", "resolve", "download"],
+  "categories": ["movies", "series"],
+  "discoverable": true,
+  "secrets": [{ "name": "llave" }],
+  "color": "#E0393E"
 }
