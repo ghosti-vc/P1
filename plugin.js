@@ -2,7 +2,7 @@
 // Token: sha256(cert:paquete::seed:minutoEpoch).minutoEpoch
 // Servidores: base64(base64) -> AES-256-CBC (llave e IV fijos del sitio) -> JSON
 
-const VERSION_PLUGIN = "1.3.0";
+const VERSION_PLUGIN = "1.4.0";
 
 const BASE = "https://pelisjuanita.com/tv/app";
 const ORIGEN = "https://pelisjuanita.com";
@@ -17,16 +17,16 @@ const CACHE_MS = 10 * 60 * 1000;
 const SEED_TTL = 3600000;
 
 const HOME_VARIANTES = [
-  "home.php?q=&pagina=1",
-  "home.php?tipo=TV&q=&pagina=1",
-  "home.php?q=TV&pagina=1",
-  "home.php?categoria=TV&pagina=1"
+  { ruta: "home.php?q=&pagina=", pags: 3 },
+  { ruta: "home.php?tipo=TV&q=&pagina=", pags: 2 },
+  { ruta: "home.php?q=TV&pagina=", pags: 1 },
+  { ruta: "home.php?categoria=TV&pagina=", pags: 1 }
 ];
 
 const RUTAS = [
   "canales_json.php", "canales.php", "live.php", "tv.php", "canales.json",
   "lista_canales.php", "canales_tv.php", "tv_json.php", "en_vivo.php", "vivo.php",
-  "categorias_canales.php", "get_canales.php", "canales/lista.php"
+  "categorias_canales.php", "get_canales.php"
 ];
 
 const DETALLES = [
@@ -35,12 +35,15 @@ const DETALLES = [
   "canal.php?id=", "tv.php?id=", "series.php?slug=", "movies.php?slug="
 ];
 
-const PAGINAS = ["canal/", "canales/", "tv/", "en-vivo/", "vivo/", "canal"];
+const PAGINAS = ["canal/", "canales/", "tv/", "en-vivo/", "vivo/"];
 
 const VIVO = /^(TV|CANAL|CANALES|LIVE|CHANNEL|ENVIVO|EN VIVO|DIRECTO|STREAM)$/i;
 const SECCION_VIVA = /tv|vivo|canal|directo|live|se[ñn]al/i;
+const CAMPOS_URL = ["m3u8", "hls", "url", "stream", "link", "file", "play", "dash", "mpd",
+  "embed", "iframe", "servidores", "servidor", "sources", "enlaces"];
 
 let diag = [];
+let muestra = null;
 
 function enc(v) { return encodeURIComponent(String(v)); }
 
@@ -192,15 +195,22 @@ function streamDe(url, drm, headers) {
 
 /* ---------- canales ---------- */
 
+function textoDe(v) {
+  if (!v) return "";
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "object" && typeof v.url === "string") return v.url.trim();
+  return "";
+}
+
 function limpio(c, cat) {
   if (!c) return null;
   const nombre = String(c.nombre || c.titulo || c.name || "").trim();
   const slug = String(c.slug || c.id || "").trim();
   if (!nombre || !slug) return null;
-  const dash = String(c.dash || "").trim();
+  const dash = String(c.dash || c.mpd || "").trim();
   const hls = String(c.m3u8 || c.hls || "").trim();
-  const plano = String(c.url || c.stream || c.link || c.file || c.play || "").trim();
-  const embed = String(c.embed || c.iframe || "").trim();
+  const plano = textoDe(c.url) || textoDe(c.stream) || textoDe(c.link) || textoDe(c.file) || textoDe(c.play);
+  const embed = textoDe(c.embed) || textoDe(c.iframe);
   let url = "";
   if (hls) url = hls;
   else if (plano) url = plano;
@@ -213,7 +223,8 @@ function limpio(c, cat) {
     logo: /^https:/i.test(logo) ? logo : "",
     url,
     drm: drmDe(c.key, c.key2),
-    embed
+    embed,
+    servidores: c.servidores || c.servidor || c.sources || c.enlaces || null
   };
 }
 
@@ -248,8 +259,8 @@ async function probar(ruta, conToken) {
     return null;
   }
   const texto = r.text();
-  const muestra = String(texto).replace(/\s+/g, " ").slice(0, 60);
-  diag.push(ruta + (conToken ? " tok" : "") + " " + r.status + " " + String(texto).length + " " + muestra);
+  const muestraTxt = String(texto).replace(/\s+/g, " ").slice(0, 60);
+  diag.push(ruta + (conToken ? " tok" : "") + " " + r.status + " " + String(texto).length + " " + muestraTxt);
   if (r.status === 403) {
     await kino.storage.set("seed", "");
     await kino.storage.set("seed_at", "0");
@@ -261,55 +272,58 @@ async function probar(ruta, conToken) {
   return lista;
 }
 
-async function descubrir() {
-  const nombres = {};
-  for (const p of [ORIGEN + "/", ORIGEN + "/tv", ORIGEN + "/en-vivo"]) {
-    try {
-      const r = await kino.fetch(p, { headers: { "User-Agent": UA }, timeoutMs: 7000 });
-      if (!r.ok) continue;
-      const html = String(r.text());
-      const m = html.match(/[A-Za-z0-9_]{2,30}\.php/g) || [];
-      for (const x of m) if (/canal|live|tv|vivo|stream/i.test(x)) nombres[x] = 1;
-      if (Object.keys(nombres).length) break;
-    } catch (e) {}
-  }
-  const out = Object.keys(nombres);
-  if (out.length) diag.push("html sugiere: " + out.slice(0, 6).join(","));
-  return out;
-}
-
 async function desdeHome() {
   const out = [];
   const vistos = {};
-  for (const ruta of HOME_VARIANTES) {
-    let j = null;
-    try { j = await api(ruta, null, 9000); }
-    catch (e) { continue; }
-    let n = 0;
-    for (const sec of (j && j.sections) || []) {
-      const cat = String(sec.categoria || "").trim();
-      const secViva = SECCION_VIVA.test(cat);
-      for (const d of sec.data || []) {
-        const tipo = String(d.tipo || "").toUpperCase();
-        const slug = String(d.slug || d.id || "").trim();
-        if (!slug || vistos[slug]) continue;
-        if (Number(d.temporadas) > 0) continue;
-        if (!VIVO.test(tipo) && !(secViva && !tipo)) continue;
-        const x = Object.assign({}, d);
-        if (!x.categoria) x.categoria = cat;
-        vistos[slug] = 1;
-        out.push(x);
-        n++;
+
+  for (const v of HOME_VARIANTES) {
+    let nuevos = 0;
+    for (let pag = 1; pag <= v.pags; pag++) {
+      let j = null;
+      try { j = await api(v.ruta + pag, null, 9000); }
+      catch (e) { break; }
+      let n = 0;
+      for (const sec of (j && j.sections) || []) {
+        const cat = String(sec.categoria || "").trim();
+        const secViva = SECCION_VIVA.test(cat);
+        for (const d of sec.data || []) {
+          const tipo = String(d.tipo || "").toUpperCase();
+          const slug = String(d.slug || d.id || "").trim();
+          if (!slug || vistos[slug]) continue;
+          if (Number(d.temporadas) > 0) continue;
+          if (!VIVO.test(tipo) && !(secViva && !tipo)) continue;
+          const x = Object.assign({}, d);
+          if (!x.categoria) x.categoria = cat;
+          vistos[slug] = 1;
+          out.push(x);
+          n++;
+          nuevos++;
+        }
       }
+      diag.push(v.ruta.split("?")[1].slice(0, 18) + pag + " -> " + n);
+      if (!n) break;
+      if (out.length >= 500) break;
     }
-    diag.push(ruta.split("?")[1].slice(0, 22) + " -> " + n + " tv");
-    if (out.length) break;
+    if (nuevos) break;
+  }
+
+  if (out.length) {
+    muestra = out[0];
+    const claves = Object.keys(out[0] || {});
+    diag.push("campos: " + claves.join(",").slice(0, 160));
+    for (const k of CAMPOS_URL) {
+      if (!(k in (out[0] || {}))) continue;
+      const val = out[0][k];
+      const txt = typeof val === "string" ? val : JSON.stringify(val);
+      diag.push(k + "=" + String(txt || "").replace(/\s+/g, "").slice(0, 70));
+    }
   }
   return out;
 }
 
 async function pedirCanales() {
   diag = [];
+  muestra = null;
   const limite = Date.now() + 16000;
 
   try {
@@ -319,14 +333,8 @@ async function pedirCanales() {
     diag.push("home fallo");
   }
 
-  let rutas = RUTAS.slice();
-  try {
-    const sug = await descubrir();
-    rutas = sug.concat(rutas);
-  } catch (e) {}
-
   const probadas = {};
-  for (const ruta of rutas) {
+  for (const ruta of RUTAS) {
     if (probadas[ruta]) continue;
     probadas[ruta] = 1;
     if (Date.now() > limite) { diag.push("tiempo agotado"); return null; }
@@ -363,7 +371,6 @@ async function traerCanales() {
   }
   if (!lista.length) {
     diag.push("json con " + crudos.length + " y 0 utiles");
-    diag.push("campos: " + Object.keys(crudos[0] || {}).join(","));
     throw kino.error("not_found", "canales vacio", {
       userMessage: "La lista llego con otro formato. Abre el diagnostico."
     });
@@ -396,7 +403,7 @@ function diagItems() {
   for (const d of diag) {
     out.push({ kind: "live", id: "diag:" + n, number: n, title: String(d).slice(0, 110), genre: "live" });
     n++;
-    if (n > 14) break;
+    if (n > 20) break;
   }
   if (!out.length) out.push({ kind: "live", id: "diag:0", number: 1, title: "sin intentos", genre: "live" });
   return out;
@@ -468,14 +475,14 @@ export async function home() {
 
 export async function search(arg) {
   await kino.sleep(0);
-  const t = String((arg && (arg.query || arg.q)) || arg || "").trim().toLowerCase();
-  if (!t) return { items: [] };
+  const q = String((arg && (arg.query || arg.q)) || arg || "").trim().toLowerCase();
+  if (!q) return { items: [] };
   let lista = [];
   try { lista = await traerCanales(); }
   catch (e) { return { items: diagItems() }; }
   const items = [];
   for (const x of lista) {
-    if (x.nombre.toLowerCase().indexOf(t) < 0) continue;
+    if (x.nombre.toLowerCase().indexOf(q) < 0) continue;
     items.push(itemDe(x, 0));
     if (items.length >= 100) break;
   }
@@ -492,13 +499,14 @@ async function detalleCanal(slug, limite) {
     try { j = await api(ruta + enc(slug), null, 6000); }
     catch (e) { continue; }
     const d = (j && (j.datos || j.canal || j)) || {};
-    const embed = String(d.embed || d.iframe || "").trim();
+    const embed = textoDe(d.embed) || textoDe(d.iframe);
     const urls = [];
-    const directa = String(d.m3u8 || d.hls || d.url || d.stream || "").trim();
+    const directa = String(d.m3u8 || d.hls || "").trim() || textoDe(d.url) || textoDe(d.stream);
     if (directa) urls.push(directa);
-    const dash = String(d.dash || "").trim();
+    const dash = String(d.dash || d.mpd || "").trim();
     if (dash) urls.push(dash);
-    if (d.servidores) urls.push.apply(urls, await decifrar(d.servidores));
+    const serv = d.servidores || d.servidor || d.sources || d.enlaces;
+    if (serv) urls.push.apply(urls, await decifrar(serv));
     const drm = drmDe(d.key, d.key2);
     diag.push(ruta.replace("?slug=", "").replace("?id=", "") + " u" + urls.length + (embed ? "+e" : ""));
     if (urls.length || embed) return { urls, embed, drm, cabeceras };
@@ -548,13 +556,27 @@ export async function resolve(ref) {
   const cabeceras = { "User-Agent": UA, Referer: ORIGEN + "/" };
   if (x.url) return streamDe(x.url, x.drm, cabeceras);
 
+  if (x.servidores) {
+    try {
+      const urls = await decifrar(x.servidores);
+      diag.push("listado con " + urls.length + " servidores");
+      if (urls.length) {
+        const u = urls.find(esHls) || urls.find(esDirecto) || urls[0];
+        kino.log("canal " + slug + " listado -> " + String(u).slice(0, 140));
+        return streamDe(u, x.drm, cabeceras);
+      }
+    } catch (e) {
+      diag.push("descifrado fallo");
+    }
+  }
+
   let det = { urls: [], embed: x.embed, drm: null };
   try { det = await detalleCanal(slug, Date.now() + 9000); }
   catch (e) {}
 
   if (det.urls.length) {
     const u = det.urls.find(esHls) || det.urls.find(esDirecto) || det.urls[0];
-    kino.log("canal " + slug + " -> " + String(u).slice(0, 140));
+    kino.log("canal " + slug + " detalle -> " + String(u).slice(0, 140));
     return streamDe(u, det.drm || x.drm, cabeceras);
   }
 
@@ -570,20 +592,18 @@ export async function resolve(ref) {
     if (cap) {
       const out = streamDe(cap.url, det.drm || x.drm, cabeceras);
       if (cap.mime) out.mime = cap.mime;
-      kino.log("canal " + slug + " -> " + String(cap.url).slice(0, 140));
+      diag.push("embed capturado");
       return out;
     }
   }
 
   if (typeof kino.browser === "object") {
     for (const p of PAGINAS) {
-      if (Date.now() > Date.now()) break;
       const cap = await capturar(ORIGEN + "/" + p + enc(slug), 7000);
       if (cap) {
         const out = streamDe(cap.url, det.drm || x.drm, cabeceras);
         if (cap.mime) out.mime = cap.mime;
         diag.push("pagina " + p);
-        kino.log("canal " + slug + " pagina " + p + " -> " + String(cap.url).slice(0, 120));
         return out;
       }
     }
@@ -596,23 +616,19 @@ export async function resolve(ref) {
 
 /* ---------- pantalla ---------- */
 
-function barra(titulo, ctx, back) {
-  const leading = back
-    ? {
-        type: "IconButton", icon: "arrow_back",
-        labelText: t("Atrás", "Back", ctx), labelTextEn: "Back",
-        onPressed: { event: "back" }
-      }
-    : {
-        type: "IconButton", icon: "close",
-        labelText: t("Cerrar", "Close", ctx), labelTextEn: "Close",
-        onPressed: { close: true }
-      };
-  return { type: "AppBar", mergeWithKinoBar: true, dense: true, title: titulo, leading };
-}
-
 function en(ctx) { return String((ctx && ctx.lang) || kino.lang || "").startsWith("en"); }
 function t(es, ingles, ctx) { return en(ctx) ? ingles : es; }
+
+function barra(titulo, ctx) {
+  return {
+    type: "AppBar", mergeWithKinoBar: true, dense: true, title: titulo,
+    leading: {
+      type: "IconButton", icon: "close",
+      labelText: t("Cerrar", "Close", ctx), labelTextEn: "Close",
+      onPressed: { close: true }
+    }
+  };
+}
 
 export async function screen(ctx) {
   await kino.sleep(0);
@@ -632,19 +648,24 @@ export async function screen(ctx) {
     labelText: t("Probar de nuevo", "Try again", c), labelTextEn: "Try again",
     onPressed: { event: "probar" }
   });
+  kids.push({
+    type: "ElevatedButton",
+    labelText: t("Probar reproducción", "Test playback", c), labelTextEn: "Test playback",
+    onPressed: { event: "probarPlay" }
+  });
   if (state.total !== undefined) {
     kids.push({ type: "Text", text: t("Canales leídos: ", "Channels read: ", c) + state.total, canRequestFocus: true });
   }
   if (!lineas.length) {
     kids.push({ type: "Text", text: t("Todavía no hay intentos.", "No attempts yet.", c), canRequestFocus: true });
   }
-  for (const d of lineas.slice(0, 40)) {
+  for (const d of lineas.slice(0, 45)) {
     kids.push({ type: "Text", text: String(d).slice(0, 160), style: "caption", canRequestFocus: true });
   }
 
   return {
     type: "Scaffold",
-    appBar: barra(t("Diagnóstico", "Diagnostics", c), c, false),
+    appBar: barra(t("Diagnóstico", "Diagnostics", c), c),
     body: { type: "SingleChildScrollView", children: [{ type: "Column", padding: 16, gap: 10, children: kids }] }
   };
 }
@@ -653,6 +674,7 @@ export async function screenEvent(ev) {
   await kino.sleep(0);
   const e = ev || {};
   const name = e.name;
+
   if (name === "open" || name === "probar") {
     if (name === "probar") {
       try { await kino.storage.set(CACHE_KEY, ""); } catch (x) {}
@@ -664,6 +686,27 @@ export async function screenEvent(ev) {
     } catch (x) {}
     return { state: { lineas: diag.slice(), total } };
   }
+
+  if (name === "probarPlay") {
+    let lista = [];
+    try { lista = await traerCanales(); } catch (x) {}
+    if (!lista.length) return { state: { lineas: diag.concat("sin canales para probar"), total: 0 } };
+    const x = lista[0];
+    let ok = null;
+    let fallo = null;
+    try { ok = await resolve("canal:" + x.slug); }
+    catch (err) { fallo = err; }
+    const lineas = diag.slice();
+    lineas.push("probando: " + x.nombre);
+    if (ok) {
+      lineas.push("SALIO: " + String(ok.url).slice(0, 110));
+      lineas.push("mime: " + (ok.mime || "-"));
+    } else {
+      lineas.push("FALLO: " + String((fallo && (fallo.code || fallo.message)) || fallo));
+    }
+    return { state: { lineas, total: lista.length } };
+  }
+
   if (name === "back") return { route: { pop: true } };
   return null;
 }
