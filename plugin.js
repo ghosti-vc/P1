@@ -13,6 +13,18 @@ const GENRES = {
 const genresOf = (list) =>
   [...new Set((list || []).map((g) => GENRES[String(g).toLowerCase()]).filter(Boolean))].slice(0, 5);
 
+// La llave ya no va sellada: cada persona la escribe una vez en los Ajustes del plugin.
+function llaveDeAjustes() {
+  let v = "";
+  try { v = String(kino.config.get("llave") || "").trim(); } catch (e) { v = ""; }
+  if (!v) {
+    throw kino.error("auth_required", "falta la llave", {
+      userMessage: "Escribe tu llave en Ajustes del plugin PlayLatam.",
+    });
+  }
+  return v;
+}
+
 function aparato() {
   let a = kino.storage.get("aparato");
   if (!a) kino.storage.set("aparato", (a = kino.crypto.uuid().replace(/-/g, "").slice(0, 8)));
@@ -27,7 +39,7 @@ async function cred() {
     if (c.caduca && c.caduca * 1000 > Date.now() + 60000) return c.cred;
   }
   const r = await kino.fetch(BASE + "/registrar", {
-    headers: { "X-Llave": kino.secret("llave"), "X-Aparato": aparato(), "X-App-Version": "7.34", "Accept": "*/*", "User-Agent": UA },
+    headers: { "X-Llave": llaveDeAjustes(), "X-Aparato": aparato(), "X-App-Version": "7.34", "Accept": "*/*", "User-Agent": UA },
   });
   if (r.status === 401 || r.status === 403) throw kino.error("auth_required", "registrar " + r.status);
   if (!r.ok) throw kino.error("unavailable", "registrar " + r.status);
