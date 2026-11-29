@@ -3,7 +3,9 @@
 // La API de MXL está detrás de un WAF de Cloudflare que solo deja pasar al
 // cliente de la app original. Se intenta imitar sus cabeceras (User-Agent
 // okhttp/4.12.0 y las de dispositivo); si aun así bloquea, se usa el proxy
-// OkHttp de Termux (ajuste "proxy", formato /proxy/{dominio}/{ruta}).
+// OkHttp de Termux (formato /proxy/{dominio}/{ruta}).
+// El proxy corre en el mismo teléfono que Kino, así que se busca solo en
+// 127.0.0.1:9223 y no hace falta configurar nada.
 
 const UA = "okhttp/4.12.0";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
@@ -14,6 +16,10 @@ const MAX_SERVERS = 6;
 const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
+
+const PX_KEY = "px";
+const PX_TTL = 600000;
+const PX_CANDIDATES = ["http://127.0.0.1:9223", "http://localhost:9223", "http://192.168.1.50:9223"];
 
 function log() {
   try { kino.log.apply(null, arguments); } catch (e) {}
@@ -26,8 +32,8 @@ function tmdbLang() { return en() ? "en-US" : "es-ES"; }
 const MSG = {
   down: ["El servidor de MXL no responde ahora. Inténtalo más tarde.",
          "MXL is not answering right now. Try again later."],
-  noproxy: ["Falta el proxy. Configúralo y arráncalo en Termux.",
-            "The proxy is missing. Set it up and start it in Termux."],
+  noproxy: ["Enciende el proxy en Termux y vuelve a intentar.",
+            "Start the proxy in Termux and try again."],
   proxy: ["El proxy del celular no responde. Revísalo en Termux.",
           "The phone proxy is not answering. Check it in Termux."],
   empty: ["Este título no tiene ningún servidor disponible.",
@@ -106,23 +112,52 @@ async function bodyOf(r) {
   try { return JSON.stringify(await r.json()); } catch (e) { return ""; }
 }
 
-// Dirección del proxy, sin la barra final. Vacía cuando no hay.
-function proxyBase() {
-  let raw = "";
-  try { raw = String(kino.config.get("proxy") || "").trim(); } catch (e) { return ""; }
-  if (!raw) return "";
-  if (raw.indexOf("http://") !== 0 && raw.indexOf("https://") !== 0) raw = "http://" + raw;
-  return raw.replace(/\/+$/, "");
+function normBase(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.indexOf("http://") !== 0 && s.indexOf("https://") !== 0) s = "http://" + s;
+  return s.replace(/\/+$/, "");
 }
 
 function viaProxy(base, url) {
   return base + "/proxy/" + String(url).replace(/^https?:\/\//, "");
 }
 
-// Pide un texto: primero por el proxy si está puesto, después directo.
+async function pingProxy(base) {
+  try {
+    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA } });
+    const text = await bodyOf(r);
+    return r.ok && /"status"\s*:\s*"ok"/.test(text);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Dirección del proxy: la del ajuste si la hay; si no, se busca uno que
+// responda y se recuerda por diez minutos.
+async function proxyBase() {
+  let raw = "";
+  try { raw = String(kino.config.get("proxy") || "").trim(); } catch (e) {}
+  if (raw) return normBase(raw);
+
+  try {
+    const kept = kino.storage.get(PX_KEY);
+    if (kept) return String(kept);
+  } catch (e) {}
+
+  for (let i = 0; i < PX_CANDIDATES.length; i++) {
+    if (await pingProxy(PX_CANDIDATES[i])) {
+      try { kino.storage.set(PX_KEY, PX_CANDIDATES[i], { ttlMs: PX_TTL }); } catch (e) {}
+      return PX_CANDIDATES[i];
+    }
+  }
+  return "";
+}
+
+// Pide un texto: primero por el proxy, después directo.
 async function getText(url, headers) {
   const h = headers || {};
-  const base = proxyBase();
+  const base = await proxyBase();
   if (base) {
     try {
       const r = await kino.fetch(viaProxy(base, url), { headers: h });
@@ -138,7 +173,7 @@ async function getText(url, headers) {
 async function mxlJson(path) {
   const sep = path.indexOf("?") === -1 ? "?" : "&";
   const full = path + sep + "appid=" + APPID;
-  const base = proxyBase();
+  const base = await proxyBase();
   let last = "";
   let tried = 0;
   let proxyOk = false;
@@ -179,7 +214,7 @@ async function mxlJson(path) {
     }
   }
 
-  log("mxl sin respuesta", path, last, "proxy", base ? "sí" : "no", "intentos", tried);
+  log("mxl sin respuesta", path, last, "proxy", base ? base : "no", "intentos", tried);
   if (!base) throw kino.error("unavailable", "mxl sin proxy", { userMessage: pick(MSG.noproxy) });
   if (last === "proxy" || !proxyOk) {
     throw kino.error("unavailable", "mxl proxy", { userMessage: pick(MSG.proxy) });
@@ -219,15 +254,17 @@ function toItem(r, kind) {
 // ---------------------------------------------------------- estado del ajuste
 
 export async function settingsStatus() {
-  const base = proxyBase();
-  if (!base) return { estado: "Sin proxy. Arranca el proxy en Termux y escribe su dirección." };
+  let raw = "";
+  try { raw = String(kino.config.get("proxy") || "").trim(); } catch (e) {}
+  const base = raw ? normBase(raw) : await proxyBase();
+  if (!base) return { estado: "No encuentro el proxy. Arráncalo en Termux." };
   try {
     const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA } });
     const text = await bodyOf(r);
-    if (r.ok && /"status"\s*:\s*"ok"/.test(text)) return { estado: "Proxy conectado." };
+    if (r.ok && /"status"\s*:\s*"ok"/.test(text)) return { estado: "Proxy conectado en " + base };
     return { estado: "El proxy responde, pero no como se espera." };
   } catch (e) {
-    return { estado: "El proxy no responde. Arráncalo en Termux." };
+    return { estado: "El proxy no responde en " + base };
   }
 }
 
@@ -484,4 +521,4 @@ export async function resolve(ref) {
   }
   if (alternatives.length) out.alternatives = alternatives;
   return out;
-} 
+}
