@@ -269,3 +269,4 @@ export async function resolve(arg) {
   console.info("[kinora] resolve ok:", r.media, r.id, r.season || "", r.episode || "");
   return { url: url, mime: HLS, headers: { "User-Agent": UA, "Referer": REF_WATCH } };
 }
+ 
