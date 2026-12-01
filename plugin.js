@@ -1,9 +1,22 @@
 /*
  * Kinora — plugin de Kino
  * Fuente: https://kinora.com.co (API JSON abierta, sin cuenta)
- * v1.0.7: lee set-cookie con .get() o por corchetes; no se rinde si no ve la
- * cookie (prueba el manifiesto igual); verifica #EXTM3U; parser de variantes
- * por #EXT-X-STREAM-INF; logs de diagnóstico en cada paso.
+ *
+ * Mapa del API:
+ *   GET /api/home                          -> {hero:[item], ...}
+ *   GET /api/search?q=&audio=all&page=1&mode=title -> {results:[], next_cursor}
+ *   GET /api/browse?media=movie|tv&category=popular -> {items:[], next_cursor}
+ *   GET /api/detail?id=&media=&audio=all   -> detalle con imdb_id
+ *   GET /api/season?id=&season=&audio=all  -> {episodes:[{number,name,still,air_date}]}
+ *   GET /api/stream?id=&media=&imdb=&lang=&season=&episode=
+ *        (header Referer: https://kinora.com.co/watch)
+ *        -> {ok, streams:[{proxy_url:"/api/hls?p=...&k=0"}], playback_ttl:60, alt_token}
+ *        Deja la cookie kinora_media: el manifiesto y cada segmento la exigen.
+ *
+ * v1.0.8: sin nocache (usaba el camino lento del servidor en cada resolve);
+ * resolveAhead para resolver en segundo plano; lee set-cookie con .get() o
+ * por corchetes; no se rinde si no ve la cookie; verifica #EXTM3U; parser de
+ * variantes por #EXT-X-STREAM-INF; logs de diagnóstico en cada paso.
  */
 
 const BASE = "https://kinora.com.co";
@@ -328,7 +341,7 @@ export async function resolve(arg) {
       const d = await getJSON("/api/detail", { id: r.id, media: r.media, audio: "all" });
       imdb = d.imdb_id || "";
     }
-    params = { id: r.id, media: r.media, imdb: imdb, lang: lang, nocache: 1 };
+    params = { id: r.id, media: r.media, imdb: imdb, lang: lang };
     if (r.media === "tv" && r.season) {
       params.season = r.season;
       if (r.episode) params.episode = r.episode;
