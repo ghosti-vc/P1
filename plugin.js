@@ -245,77 +245,48 @@ async function streamDe(params) {
   return pu.charAt(0) === "/" ? BASE + pu : pu;
 }
 
-// Diagnóstico: mira la primera línea de la lista (variante o segmento) y la pide con las mismas cabeceras.
-async function sondeo(base, h, texto) {
-  try {
-    const lineas = String(texto).split("\n").map((x) => x.trim());
-    let k = 0;
-    for (let n = 0; n < 2; n++) {
-      const sig = lineas.slice(k).findIndex((x) => x && x.charAt(0) !== "#");
-      if (sig < 0) { kino.log("kinora sondeo: sin más líneas"); return; }
-      const rel = lineas[k + sig];
-      const u = new URL(rel, base).toString();
-      const hh = Object.assign({}, h, { "Range": "bytes=0-1500" });
-      const r = await kino.fetch(u, { headers: hh, timeoutMs: 6000 });
-      let tx = "";
-      try { tx = String(await r.text()).slice(0, 3000); } catch (e) {}
-      const hls = tx.indexOf("#EXTM3U") >= 0;
-      kino.log("kinora sondeo " + (n + 1) + ": http " + r.status + (hls ? " lista" : " dato") + " (" + (u.split("?")[0].split("/").slice(-1)[0]).slice(0, 30) + ")");
-      if (!hls) return;
-      lineas.length = 0;
-      tx.split("\n").forEach((x) => lineas.push(x.trim()));
-      base = u;
-      k = 0;
-    }
-  } catch (e) {
-    kino.log("kinora sondeo error " + String((e && (e.code || e.message)) || e).slice(0, 60));
-  }
-}
-
-// Prueba qué cabeceras acepta el proxy de video del propio sitio y devuelve las que dan una lista HLS válida.
-async function conCabeceras(url) {
-  const variantes = [
-    { n: "web", h: { "User-Agent": UA, "Referer": REF_WATCH } },
-    { n: "sin", h: {} },
-    { n: "raiz", h: { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE } }
-  ];
-  for (let i = 0; i < variantes.length; i++) {
-    const v = variantes[i];
-    try {
-      const r = await kino.fetch(url, { headers: v.h, timeoutMs: 6000 });
-      let tx = "";
-      try { tx = String(await r.text()).slice(0, 6000); } catch (e) {}
-      const ok = r.ok && tx.indexOf("#EXTM3U") >= 0;
-      kino.log("kinora manifest [" + v.n + "] http " + r.status + (ok ? " lista HLS ok" : " cuerpo: " + tx.slice(0, 200).replace(/https?:\/\/\S+/g, "(url)").replace(/\s+/g, " ").slice(0, 80)));
-      if (ok) { await sondeo(url, v.h, tx); return v.h; }
-    } catch (e) {
-      kino.log("kinora manifest [" + v.n + "] error " + String((e && (e.code || e.message)) || e).slice(0, 60));
-    }
-  }
-  return variantes[0].h;
-}
+// Juegos de cabeceras para el video. Se desconoce cuál acepta el reproductor, así que el primero va como
+// principal y los demás como alternativas (Kino pasa solo al siguiente si da 403).
+const VARIANTES = [
+  { n: "sin cabeceras", h: null },
+  { n: "solo Referer", h: { "Referer": REF_WATCH } },
+  { n: "navegador + Referer", h: { "User-Agent": UA, "Referer": REF_WATCH } },
+  { n: "navegador + raíz", h: { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE } }
+];
 
 export async function resolve(arg) {
   await kino.sleep(0);
-  const r = refPartes(refDe(arg));
+  const completo = String(refDe(arg));
+  const trozos = completo.split("#");
+  const base = trozos[0];
+  const v = trozos.length > 1 && Number.isFinite(Number(trozos[1])) ? Math.min(Math.max(Number(trozos[1]), 0), VARIANTES.length - 1) : 0;
+  const r = refPartes(base);
   const lang = idioma(arg);
+  if (!r.id) throw kino.error("not_found", "ref sin id", { userMessage: "Kinora no tiene este título." });
+
+  let url;
   if (r.media === "live") {
-    if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
-    const url = await streamDe({ channel: r.id });
-    return { url: url, mime: HLS, headers: await conCabeceras(url) };
+    url = await streamDe({ channel: r.id });
+  } else {
+    let imdb = r.imdb;
+    if (!imdb) {
+      const d = await getJSON("/api/detail", { id: r.id, media: r.media, audio: "all" });
+      imdb = d.imdb_id || "";
+    }
+    const params = { id: r.id, media: r.media, imdb: imdb, lang: lang, nocache: 1 };
+    if (r.media === "tv" && r.season) {
+      params.season = r.season;
+      if (r.episode) params.episode = r.episode;
+    }
+    url = await streamDe(params);
   }
-  if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
-  let imdb = r.imdb;
-  if (!imdb) {
-    const d = await getJSON("/api/detail", { id: r.id, media: r.media, audio: "all" });
-    imdb = d.imdb_id || "";
+  kino.log("kinora resolve ok: " + r.media + " " + r.id + " " + (r.season || "") + " " + (r.episode || "") + " cabeceras=" + VARIANTES[v].n);
+  const out = { url: url, mime: HLS };
+  if (VARIANTES[v].h) out.headers = VARIANTES[v].h;
+  const alt = [];
+  for (let i = 0; i < VARIANTES.length; i++) {
+    if (i !== v) alt.push({ label: "Cabeceras: " + VARIANTES[i].n, ref: base + "#" + i });
   }
-  const params = { id: r.id, media: r.media, imdb: imdb, lang: lang, nocache: 1 };
-  if (r.media === "tv" && r.season) {
-    params.season = r.season;
-    if (r.episode) params.episode = r.episode;
-  }
-  const url = await streamDe(params);
-  console.info("[kinora] resolve ok:", r.media, r.id, r.season || "", r.episode || "");
-  return { url: url, mime: HLS, headers: await conCabeceras(url) };
+  out.alternatives = alt;
+  return out;
 }
