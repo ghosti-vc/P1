@@ -245,6 +245,29 @@ async function streamDe(params) {
   return pu.charAt(0) === "/" ? BASE + pu : pu;
 }
 
+// Prueba qué cabeceras acepta el proxy de video del propio sitio y devuelve las que dan una lista HLS válida.
+async function conCabeceras(url) {
+  const variantes = [
+    { n: "web", h: { "User-Agent": UA, "Referer": REF_WATCH } },
+    { n: "sin", h: {} },
+    { n: "raiz", h: { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE } }
+  ];
+  for (let i = 0; i < variantes.length; i++) {
+    const v = variantes[i];
+    try {
+      const r = await kino.fetch(url, { headers: v.h, timeoutMs: 6000 });
+      let tx = "";
+      try { tx = String(await r.text()).slice(0, 200); } catch (e) {}
+      const ok = r.ok && tx.indexOf("#EXTM3U") >= 0;
+      kino.log("kinora manifest [" + v.n + "] http " + r.status + (ok ? " lista HLS ok" : " cuerpo: " + tx.replace(/https?:\/\/\S+/g, "(url)").replace(/\s+/g, " ").slice(0, 80)));
+      if (ok) return v.h;
+    } catch (e) {
+      kino.log("kinora manifest [" + v.n + "] error " + String((e && (e.code || e.message)) || e).slice(0, 60));
+    }
+  }
+  return variantes[0].h;
+}
+
 export async function resolve(arg) {
   await kino.sleep(0);
   const r = refPartes(refDe(arg));
@@ -252,7 +275,7 @@ export async function resolve(arg) {
   if (r.media === "live") {
     if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
     const url = await streamDe({ channel: r.id });
-    return { url: url, mime: HLS, headers: { "User-Agent": UA, "Referer": REF_WATCH } };
+    return { url: url, mime: HLS, headers: await conCabeceras(url) };
   }
   if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
   let imdb = r.imdb;
@@ -267,6 +290,5 @@ export async function resolve(arg) {
   }
   const url = await streamDe(params);
   console.info("[kinora] resolve ok:", r.media, r.id, r.season || "", r.episode || "");
-  return { url: url, mime: HLS, headers: { "User-Agent": UA, "Referer": REF_WATCH } };
+  return { url: url, mime: HLS, headers: await conCabeceras(url) };
 }
- 
