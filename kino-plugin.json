@@ -3,7 +3,7 @@
   "apiVersion": 20,
   "version": "1.0.2",
   "name": "Kinora",
-  "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
+  "description": "Películas y series en español latino y castellano ",
   "entry": "plugin.js",
   "icon": "icon.png",
   "hosts": [
