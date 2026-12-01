@@ -1,4 +1,3 @@
-
 {
   "id": "kinora",
   "apiVersion": 9,
@@ -12,8 +11,8 @@
   "hosts": ["kinora.com.co", "image.tmdb.org"],
   "fetchHosts": "any",
   "streamHosts": "any",
+  "resolveAhead": true,
   "capabilities": ["home", "search", "episodes", "resolve"],
-  "discoverable": true,
   "settings": [
     {
       "key": "audio",
