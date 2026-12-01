@@ -1,20 +1,18 @@
 {
   "id": "kinora",
-  "apiVersion": 3,
-  "version": "1.0.0",
+  "apiVersion": 20,
+  "version": "1.0.1",
   "name": "Kinora",
-  "description": "Películas, series y anime en español latino y castellano (también inglés y más), y canales en vivo. Gratis y sin cuenta.",
+  "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
   "entry": "plugin.js",
   "icon": "icon.png",
   "hosts": [
     "kinora.com.co",
-    "image.tmdb.org",
-    "www.google.com",
-    "i.imgur.com",
-    "upload.wikimedia.org",
-    "canvas-lb.tubitv.com"
+    "image.tmdb.org"
   ],
-  "capabilities": ["channels"],
+  "fetchHosts": "any",
+  "streamHosts": "any",
+  "capabilities": ["home", "search", "episodes", "resolve"],
   "settings": [
     {
       "key": "audio",
