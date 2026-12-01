@@ -82,10 +82,10 @@ async function getJSON(ruta, params) {
     else if (res && typeof res.body === "string") txt = res.body;
     try { data = JSON.parse(txt); } catch (e) { data = null; }
   }
-  if (!data || typeof data !== "object") throw kino.error("unavailable");
+  if (!data || typeof data !== "object") throw kino.error("unavailable", "respuesta vacía de " + ruta, { userMessage: "Kinora no respondió bien. Inténtalo de nuevo en un momento." });
   if (data.ok === false) {
-    if (data.error === "not_found") throw kino.error("not_found");
-    throw kino.error("unavailable");
+    if (data.error === "not_found") throw kino.error("not_found", "no encontrado", { userMessage: "Kinora no tiene este título." });
+    throw kino.error("unavailable", "error de Kinora: " + String(data.error || "").slice(0, 40), { userMessage: "Kinora respondió con un error. Inténtalo de nuevo en un momento." });
   }
   return data;
 }
@@ -239,10 +239,37 @@ export async function episodes(arg) {
 async function streamDe(params) {
   const d = await getJSON("/api/stream", params);
   if (!d.streams || !d.streams.length || !d.streams[0].proxy_url) {
-    throw kino.error("unavailable");
+    throw kino.error("unavailable", "sin stream", { userMessage: "Kinora no tiene video para este título ahora mismo." });
   }
   const pu = d.streams[0].proxy_url;
   return pu.charAt(0) === "/" ? BASE + pu : pu;
+}
+
+// Diagnóstico: mira la primera línea de la lista (variante o segmento) y la pide con las mismas cabeceras.
+async function sondeo(base, h, texto) {
+  try {
+    const lineas = String(texto).split("\n").map((x) => x.trim());
+    let k = 0;
+    for (let n = 0; n < 2; n++) {
+      const sig = lineas.slice(k).findIndex((x) => x && x.charAt(0) !== "#");
+      if (sig < 0) { kino.log("kinora sondeo: sin más líneas"); return; }
+      const rel = lineas[k + sig];
+      const u = new URL(rel, base).toString();
+      const hh = Object.assign({}, h, { "Range": "bytes=0-1500" });
+      const r = await kino.fetch(u, { headers: hh, timeoutMs: 6000 });
+      let tx = "";
+      try { tx = String(await r.text()).slice(0, 3000); } catch (e) {}
+      const hls = tx.indexOf("#EXTM3U") >= 0;
+      kino.log("kinora sondeo " + (n + 1) + ": http " + r.status + (hls ? " lista" : " dato") + " (" + (u.split("?")[0].split("/").slice(-1)[0]).slice(0, 30) + ")");
+      if (!hls) return;
+      lineas.length = 0;
+      tx.split("\n").forEach((x) => lineas.push(x.trim()));
+      base = u;
+      k = 0;
+    }
+  } catch (e) {
+    kino.log("kinora sondeo error " + String((e && (e.code || e.message)) || e).slice(0, 60));
+  }
 }
 
 // Prueba qué cabeceras acepta el proxy de video del propio sitio y devuelve las que dan una lista HLS válida.
@@ -257,10 +284,10 @@ async function conCabeceras(url) {
     try {
       const r = await kino.fetch(url, { headers: v.h, timeoutMs: 6000 });
       let tx = "";
-      try { tx = String(await r.text()).slice(0, 200); } catch (e) {}
+      try { tx = String(await r.text()).slice(0, 6000); } catch (e) {}
       const ok = r.ok && tx.indexOf("#EXTM3U") >= 0;
-      kino.log("kinora manifest [" + v.n + "] http " + r.status + (ok ? " lista HLS ok" : " cuerpo: " + tx.replace(/https?:\/\/\S+/g, "(url)").replace(/\s+/g, " ").slice(0, 80)));
-      if (ok) return v.h;
+      kino.log("kinora manifest [" + v.n + "] http " + r.status + (ok ? " lista HLS ok" : " cuerpo: " + tx.slice(0, 200).replace(/https?:\/\/\S+/g, "(url)").replace(/\s+/g, " ").slice(0, 80)));
+      if (ok) { await sondeo(url, v.h, tx); return v.h; }
     } catch (e) {
       kino.log("kinora manifest [" + v.n + "] error " + String((e && (e.code || e.message)) || e).slice(0, 60));
     }
