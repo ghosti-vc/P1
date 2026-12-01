@@ -41,9 +41,20 @@ function ctxDe(arg) {
 }
 
 function idioma(arg) {
-  const s = ctxDe(arg).settings || {};
-  const v = s.audio;
-  return (typeof v === "string" && v) ? v : "es-MX";
+  let v = "";
+  try { v = String(kino.config.get("audio") || ""); } catch (e) {}
+  if (!v) { const s = ctxDe(arg).settings || {}; v = typeof s.audio === "string" ? s.audio : ""; }
+  return v || "es-MX";
+}
+
+// El ref llega como texto; antes también podía llegar dentro de un objeto.
+function refDe(arg) {
+  return typeof arg === "string" ? arg : (arg && arg.ref) || "";
+}
+
+// El id de Kino solo admite letras, números y . _ ~ - ; el ref sí puede llevar "|".
+function idDe(ref) {
+  return String(ref).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
 }
 
 // GET con UA de navegador y Referer de la web (el stream lo exige)
@@ -103,8 +114,10 @@ function itemDe(it) {
     const g = GENEROS[gids[i]];
     if (g && genres.indexOf(g) < 0) genres.push(g);
   }
+  const ref = "k|" + media + "|" + String(it.id) + "|-|-|-";
   return {
-    id: "k|" + media + "|" + String(it.id) + "|-|-|-",
+    id: idDe(ref),
+    ref: ref,
     title: title,
     kind: media === "tv" ? "series" : "movie",
     poster: it.poster || "",
@@ -130,13 +143,14 @@ function itemsDe(lista, max) {
 
 // ------------------------- home -------------------------
 export async function home(arg) {
+  await kino.sleep(0);
   const rows = [];
   // Filas del propio home de Kinora
   try {
     const h = await getJSON("/api/home", {});
     if (Array.isArray(h.hero) && h.hero.length) {
       const its = itemsDe(h.hero);
-      if (its.length) rows.push({ title: "Para ti", items: its });
+      if (its.length) rows.push({ id: "row-" + rows.length, title: "Para ti", items: its });
     }
     if (h && typeof h === "object") {
       const ks = Object.keys(h);
@@ -146,7 +160,7 @@ export async function home(arg) {
         if (Array.isArray(v) && v.length > 2 && v[0] &&
             typeof v[0] === "object" && ("poster" in v[0] || "backdrop" in v[0])) {
           const its = itemsDe(v);
-          if (its.length >= 3) rows.push({ title: "Kinora: " + ks[i], items: its });
+          if (its.length >= 3) rows.push({ id: "row-" + rows.length, title: "Kinora: " + ks[i], items: its });
         }
       }
     }
@@ -155,107 +169,70 @@ export async function home(arg) {
   try {
     const p = await getJSON("/api/browse", { media: "movie", category: "popular" });
     const its = itemsDe(p.items);
-    if (its.length) rows.push({ title: "Películas populares", genre: "peliculas", items: its });
+    if (its.length) rows.push({ id: "row-" + rows.length, title: "Películas populares", genre: "peliculas", items: its });
   } catch (e) {}
   try {
     const s = await getJSON("/api/browse", { media: "tv", category: "popular" });
     const its = itemsDe(s.items);
-    if (its.length) rows.push({ title: "Series populares", genre: "series", items: its });
+    if (its.length) rows.push({ id: "row-" + rows.length, title: "Series populares", genre: "series", items: its });
   } catch (e) {}
   return rows;
 }
 
 // ------------------------- search -------------------------
 export async function search(arg) {
+  await kino.sleep(0);
   const q = arg && (arg.query || arg.q) ? String(arg.query || arg.q) : "";
   const p = { q: q, audio: "all", mode: "title" };
   if (arg && arg.cursor) p.cursor = arg.cursor;
   const d = await getJSON("/api/search", p);
   const items = itemsDe(d.results, 100);
-  return { items: items, cursor: d.next_cursor || "" };
-}
-
-// ------------------------- details -------------------------
-export async function details(arg) {
-  const r = refPartes(arg && arg.ref);
-  if (r.media === "live" || !r.id) {
-    await kino.sleep(0);
-    throw kino.error("not_found");
-  }
-  const d = await getJSON("/api/detail", { id: r.id, media: r.media, audio: "all" });
-  const ref = "k|" + r.media + "|" + r.id + "|" + (d.imdb_id || "-") + "|-|-";
-  const seasons = [];
-  if (Array.isArray(d.seasons)) {
-    for (let i = 0; i < d.seasons.length; i++) {
-      const s = d.seasons[i];
-      if (s && s.season_number !== undefined) {
-        seasons.push({ number: s.season_number, name: s.name || ("Temporada " + s.season_number) });
-      } else if (s && s.number !== undefined) {
-        seasons.push({ number: s.number, name: s.name || ("Temporada " + s.number) });
-      }
-    }
-  }
-  return {
-    id: ref,
-    ref: ref,
-    title: d.title || "",
-    overview: d.overview || "",
-    poster: d.poster || "",
-    backdrop: d.backdrop || "",
-    year: d.year || "",
-    rating: typeof d.rating === "number" ? d.rating : undefined,
-    runtime: d.runtime || undefined,
-    certification: d.certification || undefined,
-    genres: d.genres || [],
-    seasons: seasons,
-    ids: { tmdb: String(d.id || r.id), imdb: d.imdb_id || undefined },
-    trailer: d.trailer && d.trailer.key ? "https://www.youtube.com/watch?v=" + d.trailer.key : undefined
-  };
+  const out = { items: items };
+  if (d.next_cursor) out.next = String(d.next_cursor);
+  return out;
 }
 
 // ------------------------- episodes -------------------------
 export async function episodes(arg) {
-  const r = refPartes(arg && arg.ref);
-  if (r.media !== "tv" || !r.id) {
-    await kino.sleep(0);
-    throw kino.error("not_found");
-  }
-  let imdb = r.imdb;
-  let season = (arg && arg.season) ? String(arg.season) : r.season;
-  if (!imdb || !season) {
-    const d = await getJSON("/api/detail", { id: r.id, media: "tv", audio: "all" });
-    if (!imdb) imdb = d.imdb_id || "";
-    if (!season) {
-      let first = 1;
-      if (Array.isArray(d.seasons) && d.seasons.length && d.seasons[0]) {
-        first = d.seasons[0].season_number !== undefined ? d.seasons[0].season_number
-              : (d.seasons[0].number !== undefined ? d.seasons[0].number : 1);
-      }
-      season = String(first);
+  await kino.sleep(0);
+  const r = refPartes(refDe(arg));
+  if (r.media !== "tv" || !r.id) throw kino.error("not_found");
+  const d = await getJSON("/api/detail", { id: r.id, media: "tv", audio: "all" });
+  const imdb = r.imdb || d.imdb_id || "";
+  const nums = [];
+  if (Array.isArray(d.seasons)) {
+    for (let i = 0; i < d.seasons.length && nums.length < 30; i++) {
+      const x = d.seasons[i] || {};
+      const n = x.season_number !== undefined ? x.season_number : x.number;
+      if (n !== undefined && n !== null && Number(n) > 0) nums.push(Number(n));
     }
   }
-  const s = await getJSON("/api/season", { id: r.id, season: season, audio: "all" });
+  if (!nums.length) nums.push(1);
   const hoyStr = hoy();
   const out = [];
-  if (Array.isArray(s.episodes)) {
-    for (let i = 0; i < s.episodes.length; i++) {
-      const e = s.episodes[i];
+  for (let k = 0; k < nums.length; k++) {
+    let s;
+    try { s = await getJSON("/api/season", { id: r.id, season: nums[k], audio: "all" }); } catch (e) { continue; }
+    const eps = Array.isArray(s.episodes) ? s.episodes : [];
+    for (let i = 0; i < eps.length; i++) {
+      const e = eps[i];
       if (!e || e.number === undefined || e.number === null) continue;
       if (e.air_date && hoyStr && e.air_date > hoyStr) continue; // no estrenado
-      out.push({
-        id: "k|tv|" + r.id + "|" + (imdb || "-") + "|" + season + "|" + e.number,
-        ref: "k|tv|" + r.id + "|" + (imdb || "-") + "|" + season + "|" + e.number,
-        title: e.name || ("Episodio " + e.number),
-        number: e.number,
-        season: Number(season),
-        overview: e.overview || "",
-        image: e.still || "",
-        still: e.still || "",
-        runtime: e.runtime || undefined
-      });
+      const item = {
+        season: nums[k],
+        number: Number(e.number),
+        ref: "k|tv|" + r.id + "|" + (imdb || "-") + "|" + nums[k] + "|" + e.number,
+        title: e.name || ("Episodio " + e.number)
+      };
+      if (e.overview) item.overview = String(e.overview).slice(0, 500);
+      if (e.still) item.still = e.still;
+      out.push(item);
+      if (out.length >= 3000) break;
     }
+    if (out.length >= 3000) break;
   }
-  return { items: out, season: Number(season) };
+  if (!out.length) throw kino.error("not_found");
+  return { episodes: out };
 }
 
 // ------------------------- resolve -------------------------
@@ -269,12 +246,13 @@ async function streamDe(params) {
 }
 
 export async function resolve(arg) {
-  const r = refPartes(arg && arg.ref);
+  await kino.sleep(0);
+  const r = refPartes(refDe(arg));
   const lang = idioma(arg);
   if (r.media === "live") {
     if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
     const url = await streamDe({ channel: r.id });
-    return { url: url, mime: HLS };
+    return { url: url, mime: HLS, headers: { "User-Agent": UA, "Referer": REF_WATCH } };
   }
   if (!r.id) { await kino.sleep(0); throw kino.error("not_found"); }
   let imdb = r.imdb;
@@ -289,30 +267,5 @@ export async function resolve(arg) {
   }
   const url = await streamDe(params);
   console.info("[kinora] resolve ok:", r.media, r.id, r.season || "", r.episode || "");
-  return { url: url, mime: HLS };
-}
-
-// ------------------------- channels (TV en vivo) -------------------------
-export async function channels() {
-  const d = await getJSON("/api/tv/catalog", { language: "es" });
-  const groups = [];
-  if (Array.isArray(d.categories)) {
-    for (let i = 0; i < d.categories.length; i++) {
-      const cat = d.categories[i];
-      if (!cat || !Array.isArray(cat.channels)) continue;
-      const chans = [];
-      for (let j = 0; j < cat.channels.length && chans.length < 60; j++) {
-        const c = cat.channels[j];
-        if (!c || !c.id || !c.name) continue;
-        if (c.playable === false) continue;
-        chans.push({
-          id: "k|live|" + String(c.id) + "|-|-|-",
-          name: c.name,
-          logo: c.logo || ""
-        });
-      }
-      if (chans.length) groups.push({ title: cat.label || cat.id, channels: chans });
-    }
-  }
-  return groups;
+  return { url: url, mime: HLS, headers: { "User-Agent": UA, "Referer": REF_WATCH } };
 }
