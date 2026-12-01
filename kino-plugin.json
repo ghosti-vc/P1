@@ -2,7 +2,7 @@
 {
   "id": "kinora",
   "apiVersion": 9,
-  "version": "1.0.6",
+  "version": "1.0.7",
   "name": "Kinora",
   "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
   "entry": "plugin.js",
