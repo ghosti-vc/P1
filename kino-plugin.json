@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "apiVersion": 20,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "Kinora",
   "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
   "entry": "plugin.js",
@@ -16,11 +16,12 @@
   "settings": [
     {
       "key": "audio",
-      "type": "select",
+      "type": "text",
       "label": "Idioma de audio",
+      "labelEn": "Audio language",
       "default": "es-MX",
-      "values": ["es-MX", "es-ES", "en", "fr", "de", "pt-BR"],
-      "help": "Idioma preferido al reproducir (si el título lo tiene en Kinora)."
+      "hint": "es-MX, es-ES, en, fr, de o pt-BR",
+      "hintEn": "es-MX, es-ES, en, fr, de or pt-BR"
     }
   ]
 }
