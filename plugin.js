@@ -1,3 +1,4 @@
+
 /*
  * Kinora — plugin de Kino
  * Fuente: https://kinora.com.co (API JSON abierta, sin cuenta)
@@ -10,11 +11,13 @@
  *   GET /api/season?id=&season=&audio=all  -> {episodes:[{number,name,still,air_date}]}
  *   GET /api/stream?id=&media=&imdb=&lang=&season=&episode=&nocache=1
  *        (header Referer: https://kinora.com.co/watch)
- *        -> {ok, streams:[{proxy_url:"/api/hls?p=..."}], playback_ttl:60, alt_token}
+ *        -> {ok, streams:[{proxy_url:"/api/hls?p=...&k=0"}], playback_ttl:60, alt_token}
+ *        Deja la cookie kinora_media: el manifiesto y cada segmento la exigen.
  *   GET /api/tv/catalog?language=es        -> {categories:[{label, channels:[...]}]}
  *   GET /api/tv/play?channel=<id>          -> {ok, streams:[{proxy_url}]}
- *   Todo el HLS (manifest, variantes, segmentos) sale por el proxy del propio
- *   kinora.com.co (/api/hls?u=...&m=manifest|segment). Sin EXT-X-KEY, sin DRM.
+ *   El manifiesto maestro caduca en 60 s, pero cada variante va firmada con
+ *   &e= de dos horas y su &s=, así que se devuelve la variante con la cookie.
+ *   Sin EXT-X-KEY, sin DRM.
  */
 
 const BASE = "https://kinora.com.co";
@@ -22,7 +25,6 @@ const UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, 
 const REF_WATCH = "https://kinora.com.co/watch";
 const HLS = "application/vnd.apple.mpegurl";
 
-// genre_ids de TMDB -> categorías de Kino (ajustar si validate marca alguno)
 const GENEROS = {
   28: "accion", 12: "aventura", 16: "anime", 35: "comedia", 80: "crimen",
   99: "documental", 18: "drama", 10751: "familiar", 14: "fantasia",
@@ -47,17 +49,14 @@ function idioma(arg) {
   return v || "es-MX";
 }
 
-// El ref llega como texto; antes también podía llegar dentro de un objeto.
 function refDe(arg) {
   return typeof arg === "string" ? arg : (arg && arg.ref) || "";
 }
 
-// El id de Kino solo admite letras, números y . _ ~ - ; el ref sí puede llevar "|".
 function idDe(ref) {
   return String(ref).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
 }
 
-// GET con UA de navegador y Referer de la web (el stream lo exige)
 async function getJSON(ruta, params) {
   const url = new URL(BASE + ruta);
   if (params) {
@@ -90,7 +89,6 @@ async function getJSON(ruta, params) {
   return data;
 }
 
-// Ref propio del plugin: k|<media>|<id tmdb>|<imdb|->|<season|->|<episode|->
 function refPartes(ref) {
   const p = String(ref || "").split("|");
   return {
@@ -104,7 +102,7 @@ function refPartes(ref) {
 
 function itemDe(it) {
   if (!it || typeof it !== "object") return null;
-  if (it.adult === true) return null; // +18 fuera (sin apiVersion 6)
+  if (it.adult === true) return null;
   const title = it.title || it.name || "";
   if (!title || it.id === undefined || it.id === null) return null;
   const media = (it.media === "tv" || it.kind === "tv") ? "tv" : "movie";
@@ -141,11 +139,9 @@ function itemsDe(lista, max) {
   return out;
 }
 
-// ------------------------- home -------------------------
 export async function home(arg) {
   await kino.sleep(0);
   const rows = [];
-  // Filas del propio home de Kinora
   try {
     const h = await getJSON("/api/home", {});
     if (Array.isArray(h.hero) && h.hero.length) {
@@ -164,8 +160,7 @@ export async function home(arg) {
         }
       }
     }
-  } catch (e) { /* el home no debe morir por una fila */ }
-  // Populares
+  } catch (e) {}
   try {
     const p = await getJSON("/api/browse", { media: "movie", category: "popular" });
     const its = itemsDe(p.items);
@@ -179,7 +174,6 @@ export async function home(arg) {
   return rows;
 }
 
-// ------------------------- search -------------------------
 export async function search(arg) {
   await kino.sleep(0);
   const q = arg && (arg.query || arg.q) ? String(arg.query || arg.q) : "";
@@ -192,7 +186,6 @@ export async function search(arg) {
   return out;
 }
 
-// ------------------------- episodes -------------------------
 export async function episodes(arg) {
   await kino.sleep(0);
   const r = refPartes(refDe(arg));
@@ -217,7 +210,7 @@ export async function episodes(arg) {
     for (let i = 0; i < eps.length; i++) {
       const e = eps[i];
       if (!e || e.number === undefined || e.number === null) continue;
-      if (e.air_date && hoyStr && e.air_date > hoyStr) continue; // no estrenado
+      if (e.air_date && hoyStr && e.air_date > hoyStr) continue;
       const item = {
         season: nums[k],
         number: Number(e.number),
@@ -235,58 +228,97 @@ export async function episodes(arg) {
   return { episodes: out };
 }
 
-// ------------------------- resolve -------------------------
-async function streamDe(params) {
-  const d = await getJSON("/api/stream", params);
-  if (!d.streams || !d.streams.length || !d.streams[0].proxy_url) {
-    throw kino.error("unavailable", "sin stream", { userMessage: "Kinora no tiene video para este título ahora mismo." });
+// Cookie de sesión que deja /api/stream: el manifiesto y cada segmento la exigen.
+function cookieDe(res) {
+  const h = (res && res.headers) || {};
+  let raw = h["set-cookie"] || h["Set-Cookie"] || "";
+  if (Array.isArray(raw)) raw = raw.join("\n");
+  const partes = String(raw).split("\n");
+  const out = [];
+  for (let i = 0; i < partes.length; i++) {
+    const trozo = partes[i].split(";")[0].trim();
+    if (trozo && trozo.indexOf("=") > 0) out.push(trozo);
   }
-  const pu = d.streams[0].proxy_url;
-  return pu.charAt(0) === "/" ? BASE + pu : pu;
+  return out.join("; ");
 }
 
-// Juegos de cabeceras para el video. Se desconoce cuál acepta el reproductor, así que el primero va como
-// principal y los demás como alternativas (Kino pasa solo al siguiente si da 403).
-const VARIANTES = [
-  { n: "sin cabeceras", h: null },
-  { n: "solo Referer", h: { "Referer": REF_WATCH } },
-  { n: "navegador + Referer", h: { "User-Agent": UA, "Referer": REF_WATCH } },
-  { n: "navegador + raíz", h: { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE } }
-];
+async function getRaw(url, headers) {
+  const res = await kino.fetch(url, { headers: headers });
+  const cookie = cookieDe(res);
+  let txt = "";
+  try { txt = await res.text(); } catch (e) {}
+  return { status: res.status, cookie: cookie, text: txt };
+}
+
+// Pide el stream, sigue el manifiesto y devuelve la variante de más calidad con su cookie.
+async function abrir(params) {
+  const url = new URL(BASE + "/api/stream");
+  const ks = Object.keys(params);
+  for (let i = 0; i < ks.length; i++) {
+    const v = params[ks[i]];
+    if (v !== "" && v !== null && v !== undefined) url.searchParams.set(ks[i], String(v));
+  }
+  const base = { "User-Agent": UA, "Referer": REF_WATCH, "Accept": "application/json" };
+  const primera = await getRaw(url.toString(), base);
+  if (primera.status !== 200) {
+    throw kino.error(primera.status === 404 ? "not_found" : "unavailable", "stream " + primera.status,
+      { userMessage: "Kinora no tiene video para este título ahora mismo." });
+  }
+  let d = null;
+  try { d = JSON.parse(primera.text); } catch (e) {}
+  if (!d || !d.ok || !Array.isArray(d.streams) || !d.streams.length || !d.streams[0].proxy_url) {
+    throw kino.error("unavailable", "sin stream", { userMessage: "Kinora no tiene video para este título ahora mismo." });
+  }
+  const cookie = primera.cookie;
+  if (!cookie) throw kino.error("unavailable", "sin cookie", { userMessage: "Kinora no dio sesión. Inténtalo otra vez." });
+
+  const pu = String(d.streams[0].proxy_url);
+  const masterUrl = pu.charAt(0) === "/" ? BASE + pu : pu;
+  const cab = { "User-Agent": UA, "Referer": REF_WATCH, "Cookie": cookie };
+  const man = await getRaw(masterUrl, cab);
+  if (man.status !== 200) {
+    throw kino.error("unavailable", "manifiesto " + man.status, { userMessage: "Kinora no dejó abrir el video. Inténtalo otra vez." });
+  }
+
+  const lineas = man.text.split("\n");
+  let mejor = "";
+  let mejorPeso = -1;
+  for (let i = 0; i < lineas.length; i++) {
+    const l = lineas[i].trim();
+    if (!l || l.charAt(0) === "#" || l.indexOf("/api/hls") !== 0) continue;
+    let peso = 0;
+    for (let j = i - 1; j >= 0 && j >= i - 3; j--) {
+      const m = /BANDWIDTH=(\d+)/.exec(lineas[j]);
+      if (m) { peso = Number(m[1]); break; }
+    }
+    if (peso > mejorPeso) { mejorPeso = peso; mejor = l; }
+  }
+  if (!mejor) throw kino.error("unavailable", "sin variantes", { userMessage: "Kinora no dio ninguna calidad. Inténtalo otra vez." });
+  return { url: mejor.charAt(0) === "/" ? BASE + mejor : mejor, headers: cab };
+}
 
 export async function resolve(arg) {
   await kino.sleep(0);
-  const completo = String(refDe(arg));
-  const trozos = completo.split("#");
-  const base = trozos[0];
-  const v = trozos.length > 1 && Number.isFinite(Number(trozos[1])) ? Math.min(Math.max(Number(trozos[1]), 0), VARIANTES.length - 1) : 0;
-  const r = refPartes(base);
+  const r = refPartes(String(refDe(arg)).split("#")[0]);
   const lang = idioma(arg);
   if (!r.id) throw kino.error("not_found", "ref sin id", { userMessage: "Kinora no tiene este título." });
 
-  let url;
+  let params;
   if (r.media === "live") {
-    url = await streamDe({ channel: r.id });
+    params = { channel: r.id };
   } else {
     let imdb = r.imdb;
     if (!imdb) {
       const d = await getJSON("/api/detail", { id: r.id, media: r.media, audio: "all" });
       imdb = d.imdb_id || "";
     }
-    const params = { id: r.id, media: r.media, imdb: imdb, lang: lang, nocache: 1 };
+    params = { id: r.id, media: r.media, imdb: imdb, lang: lang, nocache: 1 };
     if (r.media === "tv" && r.season) {
       params.season = r.season;
       if (r.episode) params.episode = r.episode;
     }
-    url = await streamDe(params);
   }
-  kino.log("kinora resolve ok: " + r.media + " " + r.id + " " + (r.season || "") + " " + (r.episode || "") + " cabeceras=" + VARIANTES[v].n);
-  const out = { url: url, mime: HLS };
-  if (VARIANTES[v].h) out.headers = VARIANTES[v].h;
-  const alt = [];
-  for (let i = 0; i < VARIANTES.length; i++) {
-    if (i !== v) alt.push({ label: "Cabeceras: " + VARIANTES[i].n, ref: base + "#" + i });
-  }
-  out.alternatives = alt;
-  return out;
+  const s = await abrir(params);
+  kino.log("kinora ok: " + r.media + " " + r.id + " " + (r.season || "") + " " + (r.episode || ""));
+  return { url: s.url, mime: HLS, headers: s.headers };
 }
