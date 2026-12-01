@@ -1,18 +1,19 @@
+
 {
   "id": "kinora",
-  "apiVersion": 20,
-  "version": "1.0.5",
+  "apiVersion": 9,
+  "version": "1.0.6",
   "name": "Kinora",
   "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
   "entry": "plugin.js",
   "icon": "icon.png",
-  "hosts": [
-    "kinora.com.co",
-    "image.tmdb.org"
-  ],
+  "author": "Ghosti-vc",
+  "categories": ["movies", "series"],
+  "hosts": ["kinora.com.co", "image.tmdb.org"],
   "fetchHosts": "any",
   "streamHosts": "any",
   "capabilities": ["home", "search", "episodes", "resolve"],
+  "discoverable": true,
   "settings": [
     {
       "key": "audio",
