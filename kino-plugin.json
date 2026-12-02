@@ -1,16 +1,13 @@
-
 {
-  "id": "movievn",
-  "name": "MovieVN",
-  "description": "Películas y series de MovieVN, en español",
+  "id": "movievn-cinevi",
+  "name": "CineVN",
+  "description": "Películas y series en español desde la API de CineVN.",
   "version": "0.1.0",
   "apiVersion": 4,
-  "author": "TU-USUARIO",
-  "repo": "TU-USUARIO/movievn",
   "entry": "plugin.js",
   "icon": "icon.png",
-  "capabilities": ["download"],
-  "hosts": ["movievn.z3azky.com", "movievn.m5e7.com"],
+  "author": "TU-USUARIO",
+  "hosts": ["movievn.z3azky.com"],
   "streamHosts": "any",
-  "settings": []
+  "capabilities": ["search", "home", "details", "resolve", "download"]
 }
