@@ -33,6 +33,7 @@ function desSubkeys(key) {
   }
   return ks;
 }
+
 function desBlock(blk, ks, dec) {
   const ip = bitsOf(blk, IP, 64); let L = ip.slice(0, 32), R = ip.slice(32, 64);
   for (let r = 0; r < 16; r++) {
@@ -52,12 +53,14 @@ function desBlock(blk, ks, dec) {
   const pre = new Uint8Array(64); pre.set(R); pre.set(L, 32);
   return pack(pick(pre, FP, 64));
 }
+
 const add = (s, k) => { for (let i = 0; i < 16; i++) s[i] ^= k[i]; };
 const shift = (s) => { const t = s.slice(); for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[r * 4 + c] = t[r * 4 + ((c + r) & 3)]; };
 const invShift = (s) => { const t = s.slice(); for (let r = 1; r < 4; r++) for (let c = 0; c < 4; c++) s[r * 4 + c] = t[r * 4 + ((c - r + 4) & 3)]; };
 const gm = (a, b) => { let p = 0; for (let i = 0; i < 8; i++) { if (b & 1) p ^= a; const h = a & 0x80; a = (a << 1) & 255; if (h) a ^= 0x1b; b >>= 1; } return p; };
 const mix = (s) => { for (let c = 0; c < 4; c++) { const i = c * 4, a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3]; s[i] = gm(a0, 2) ^ gm(a1, 3) ^ a2 ^ a3; s[i + 1] = a0 ^ gm(a1, 2) ^ gm(a2, 3) ^ a3; s[i + 2] = a0 ^ a1 ^ gm(a2, 2) ^ gm(a3, 3); s[i + 3] = gm(a0, 3) ^ a1 ^ a2 ^ gm(a3, 2); } };
 const invMix = (s) => { for (let c = 0; c < 4; c++) { const i = c * 4, a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3]; s[i] = gm(a0, 14) ^ gm(a1, 11) ^ gm(a2, 13) ^ gm(a3, 9); s[i + 1] = gm(a0, 9) ^ gm(a1, 14) ^ gm(a2, 11) ^ gm(a3, 13); s[i + 2] = gm(a0, 13) ^ gm(a1, 9) ^ gm(a2, 14) ^ gm(a3, 11); s[i + 3] = gm(a0, 11) ^ gm(a1, 13) ^ gm(a2, 9) ^ gm(a3, 14); } };
+
 function aesExpand(key) {
   const w = new Uint8Array(176); w.set(key); let r = 1; const t = new Uint8Array(4);
   for (let i = 16; i < 176; i += 4) {
@@ -67,17 +70,20 @@ function aesExpand(key) {
   }
   return w;
 }
+
 function aesDecBlock(blk, w) {
   const s = blk.slice(); add(s, w.subarray(160, 176));
   for (let r = 9; r > 0; r--) { invShift(s); for (let i = 0; i < 16; i++) s[i] = ASI[s[i]]; add(s, w.subarray(r * 16, r * 16 + 16)); invMix(s); }
   invShift(s); for (let i = 0; i < 16; i++) s[i] = ASI[s[i]]; add(s, w.subarray(0, 16));
   return s;
 }
+
 function aesEncBlock(blk, w) {
   const s = blk.slice(); add(s, w.subarray(0, 16));
   for (let r = 1; r <= 10; r++) { for (let i = 0; i < 16; i++) s[i] = AS[s[i]]; shift(s); if (r < 10) mix(s); add(s, w.subarray(r * 16, r * 16 + 16)); }
   return s;
 }
+
 const cbcDec = (d, iv, x, bs) => { let p = iv, o = new Uint8Array(x.length); for (let i = 0; i < x.length; i += bs) { const b = x.subarray(i, i + bs), y = d(b); for (let j = 0; j < bs; j++) o[i + j] = y[j] ^ p[j]; p = b; } return o; };
 const ecbDec = (d, x, bs) => { const o = new Uint8Array(x.length); for (let i = 0; i < x.length; i += bs) o.set(d(x.subarray(i, i + bs)), i); return o; };
 const cfbDec = (e, iv, x, bs) => { let p = iv, o = new Uint8Array(x.length); for (let i = 0; i < x.length; i += bs) { const b = x.subarray(i, i + bs), k = e(p); for (let j = 0; j < b.length; j++) o[i + j] = b[j] ^ k[j]; p = b; } return o; };
@@ -100,6 +106,7 @@ function run(s, m, d) {
   if (m === "ctr") return ctrDec(s.e, s.iv, d, s.bs);
   return ecbDec(s.d, d, s.bs);
 }
+
 const txt = (b, bs) => {
   let n = 0; const l = b[b.length - 1];
   if (l > 0 && l <= bs) { let ok = true; for (let i = 0; i < l; i++) if (b[b.length - 1 - i] !== l) ok = false; if (ok) n = l; }
@@ -107,9 +114,10 @@ const txt = (b, bs) => {
   for (let i = 0; i < s.length; i++) o += String.fromCharCode(s[i]);
   try { return decodeURIComponent(escape(o)); } catch (e) { return o; }
 };
+
 const looks = (t) => { const c = t.trim()[0]; return c === "{" || c === "["; };
 
-export function decryptBody(raw) {
+function decryptBody(raw) {
   const body = String(raw).trim().split("\n")[0];
   for (const off of [0, 4, 5, 8, 9, 12]) {
     const s0 = body.slice(off).replace(/[-_]/g, (m) => (m === "-" ? "+" : "/"));
@@ -128,4 +136,93 @@ export function decryptBody(raw) {
     }
   }
   throw new Error("no se pudo descifrar");
-} 
+}
+
+const HOST = "https://movievn.z3azky.com";
+const SALT = "47Q8tBqO4YqrMHf4";
+const VERSION = "40000";
+const PLAY_PATH = "/api/vod/play";
+
+const store = {
+  async get(k) { return kino.storage.getItem ? kino.storage.getItem(k) : kino.storage.get(k); },
+  async set(k, v) { return kino.storage.setItem ? kino.storage.setItem(k, v) : kino.storage.set(k, v); }
+};
+
+async function deviceId() {
+  let d = await store.get("did");
+  if (!d) {
+    d = "";
+    for (let i = 0; i < 16; i++) d += "0123456789abcdef"[Math.floor(Math.random() * 16)];
+    await store.set("did", d);
+  }
+  return d;
+}
+
+async function post(path, form, signedForm) {
+  const d = await deviceId();
+  const ct = String(Date.now());
+  const sign = (await kino.crypto.md5(SALT + d + ct)).toUpperCase();
+  if (signedForm) form += "&cur_time=" + ct + "&sign=" + sign;
+  const res = await kino.fetch(HOST + path, {
+    method: "POST",
+    headers: {
+      "User-Agent": "okhttp/4.9.3",
+      app_id: "movievn", package_name: "com.movievn.cinevi", version: VERSION,
+      sys_platform: "2", mob_mfr: "xiaomi", mobmodel: "M2101K7AG", sysrelease: "12",
+      device_id: d, androidid: d, gaid: "00000000-0000-0000-0000-000000000000",
+      channel_code: "movievn_1006", cur_time: ct, sign, token: "",
+      is_vvv: "0", is_language: "es", is_display: "es", app_language: "es", en_al: "0",
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    body: form,
+    timeoutMs: 15000
+  });
+  if (!res.ok) kino.error("unavailable");
+  return JSON.parse(decryptBody(await res.text()));
+}
+
+const arr = (j) => j.data || j.list || j.vod_list || j.result || j.items || [];
+const one = (o, ...k) => { for (const n of k) if (o[n] !== undefined && o[n] !== null && o[n] !== "") return o[n]; return ""; };
+
+function toItem(v) {
+  return {
+    id: String(one(v, "vod_id", "id", "netCineVarListVod_id")),
+    kind: "movie",
+    title: String(one(v, "vod_name", "name", "netCineVarListVod_name")),
+    poster: String(one(v, "vod_pic", "pic", "netCineVarListVod_pic")),
+    year: one(v, "vod_year", "year"),
+    plot: String(one(v, "vod_blurb", "blurb", "vod_content"))
+  };
+}
+
+export async function search(q, page) {
+  const j = await post("/api/search/result", "keyword=" + encodeURIComponent(q) + "&page=" + (page || 1) + "&psize=20");
+  return arr(j).map(toItem).filter((i) => i.id);
+}
+
+export async function home() {
+  const j = await post("/api/public/init", "invited_by=&is_install=0");
+  const l = arr(j);
+  return l.length ? [{ title: "Recién agregado", genre: "peliculas", items: l.map(toItem).filter((i) => i.id) }] : [];
+}
+
+export async function details(ref) {
+  const j = await post("/api/vod/info_new", "vod_id=" + encodeURIComponent(ref));
+  const v = j.data || j;
+  const item = toItem(v);
+  const srcs = (v.tk_list || v.list || v.play_list || []).map((t) => ({
+    label: String(one(t, "netCineVarListVod_name", "name", "show")),
+    ref: String(one(t, "netCineVarListVod_url", "vod_url", "url"))
+  })).filter((s) => s.ref);
+  const direct = one(v, "vod_url", "netCineVarListVod_url");
+  if (!srcs.length && direct) srcs.push({ label: "Directo", ref: String(direct) });
+  return { item, sources: srcs };
+}
+
+export async function resolve(ref) {
+  if (/^https?:/.test(ref)) return { url: ref, mime: ref.indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
+  const j = await post(PLAY_PATH, "vod_id=" + encodeURIComponent(ref) + "&audio_type=0", true);
+  const u = (j.data && (j.data.url || j.data.vod_url)) || j.url;
+  if (!u) kino.error("not_found");
+  return { url: String(u), mime: String(u).indexOf(".m3u8") > -1 ? "application/vnd.apple.mpegurl" : "video/mp4" };
+}
