@@ -1,27 +1,16 @@
+
 {
-  "id": "kinora",
-  "apiVersion": 9,
-  "version": "1.0.9",
-  "name": "Kinora",
-  "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
+  "id": "movievn",
+  "name": "MovieVN",
+  "description": "Películas y series de MovieVN, en español",
+  "version": "0.1.0",
+  "apiVersion": 4,
+  "author": "TU-USUARIO",
+  "repo": "TU-USUARIO/movievn",
   "entry": "plugin.js",
   "icon": "icon.png",
-  "author": "Ghosti-vc",
-  "categories": ["movies", "series"],
-  "hosts": ["kinora.com.co", "image.tmdb.org"],
-  "fetchHosts": "any",
+  "capabilities": ["download"],
+  "hosts": ["movievn.z3azky.com", "movievn.m5e7.com"],
   "streamHosts": "any",
-  "resolveAhead": true,
-  "capabilities": ["home", "search", "episodes", "resolve"],
-  "settings": [
-    {
-      "key": "audio",
-      "type": "text",
-      "label": "Idioma de audio",
-      "labelEn": "Audio language",
-      "default": "es-MX",
-      "hint": "es-MX, es-ES, en, fr, de o pt-BR",
-      "hintEn": "es-MX, es-ES, en, fr, de or pt-BR"
-    }
-  ]
+  "settings": []
 }
