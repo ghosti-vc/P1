@@ -43,27 +43,42 @@ function marca() {
 
 async function aparato() {
   let a = await get("aparato");
-  if (!a || String(a).length < 8) { a = marca().slice(0, 16); await set("aparato", a); }
+  if (!a || String(a).length !== 32) { a = marca(); await set("aparato", a); }
   return a;
 }
 
-async function pedir(path, headers) {
+function textoDeHtml(h) {
+  const m = /<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(h);
+  const t = m ? m[1] : h;
+  return t.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+async function traer(path, headers) {
   const pref = Number(await get("base"));
   const orden = [0, 1];
   if (pref === 0 || pref === 1) orden.sort((a, b) => (a === pref ? -1 : b === pref ? 1 : 0));
-  let ultima = null;
+  let ultimo = null;
   for (const i of orden) {
+    const url = BASES[i] + path;
     try {
-      const r = await kino.fetch(BASES[i] + path, { headers });
-      ultima = r;
-      const sirve = r && r.status !== 0 && r.status < 500 && r.status !== 403 && r.status !== 429;
-      try { kino.log("base " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
-      if (sirve) { if (pref !== i) await set("base", i); return r; }
+      const r = await kino.fetch(url, { headers });
+      const body = await r.text();
+      if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
+      ultimo = { status: r.status, body };
+      if (r.status === 403 && /vpn/i.test(body)) return ultimo;
+      if (r.status !== 401 && r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
+    } catch (e) { ultimo = { status: 0, body: "" }; }
+    try {
+      const p = await kino.browser.page(url, { waitFor: "\\{", timeoutMs: 15000 });
+      const body = textoDeHtml(p.html);
+      if (p.status === 200 || body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
+      ultimo = { status: p.status || 0, body };
     } catch (e) {
-      try { kino.log("base " + i + " fallo " + ((e && e.message) || e)); } catch (e2) {}
+      try { kino.log("page fallo " + ((e && e.code) || e)); } catch (e2) {}
     }
   }
-  if (ultima) return ultima;
+  if (ultimo) return ultimo;
   throw kino.error("unavailable", "ninguna base respondió");
 }
 
@@ -72,17 +87,17 @@ async function cred() {
   if (saved) {
     try {
       const c = JSON.parse(saved);
-      if (c && c.cred && c.caduca && c.caduca * 1000 > Date.now() + 60000) return c.cred;
+      if (c && c.cred && c.caduca * 1000 > Date.now() + 60000) return c.cred;
     } catch (e) {}
   }
   const ap = await aparato();
   try {
-    const r = await pedir("/registrar", {
+    const r = await traer("/registrar", {
       headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
     });
     try { kino.log("registrar estado=" + r.status); } catch (e) {}
-    if (r.ok) {
-      const j = await r.json();
+    if (r.status === 200) {
+      const j = JSON.parse(r.body);
       if (j && j.credencial) {
         const dias = Math.max(1, Number(j.dura_dias) || 180);
         await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
@@ -92,38 +107,30 @@ async function cred() {
   } catch (e) {
     try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
   }
-  throw kino.error("auth_required", "no se pudo registrar", {
-    userMessage: "PlayLatam no dejó registrar el aparato. Revisa tu conexión (sin VPN) e inténtalo otra vez.",
-  });
+  return "";
 }
 
 async function api(path, retry = true) {
   const c = await cred();
   const ap = await aparato();
-  let r = null, body = "", ultimo = null;
+  const h = { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA };
+  if (c) h["X-Cred"] = c;
+  let r = null;
   for (let i = 0; i < 2; i++) {
-    try {
-      r = await pedir(path, {
-        headers: { "X-Llave": llave(), "X-Cred": c, "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
-      });
-      body = await r.text();
-    } catch (e) {
-      ultimo = e; await kino.sleep(600 + i * 900); continue;
-    }
+    r = await traer(path, h);
     if (r.status === 401 && retry) { await del("cred"); return api(path, false); }
-    if (r.status === 403 || r.status >= 500) { await kino.sleep(600 + i * 900); continue; }
+    if (r.status === 403 || r.status >= 500 || r.status === 0) { await kino.sleep(600 + i * 900); continue; }
     break;
   }
-  if (!r) throw ultimo || kino.error("unavailable", "sin respuesta");
   if (r.status === 401) throw kino.error("auth_required", "credencial rechazada");
   if (r.status === 403) {
-    if (/vpn/i.test(body)) throw kino.error("unavailable", "vpn", { userMessage: "Apaga la VPN y vuelve a intentarlo" });
+    if (/vpn/i.test(r.body)) throw kino.error("unavailable", "vpn", { userMessage: "Apaga la VPN y vuelve a intentarlo" });
     throw kino.error("unavailable", "403");
   }
   if (r.status === 404) throw kino.error("not_found", "404 " + path.split("?")[0]);
   if (r.status === 429) throw kino.error("rate_limited");
-  if (!r.ok) throw kino.error("unavailable", "la fuente respondió " + r.status);
-  try { return JSON.parse(body); } catch (e) { throw kino.error("unavailable", "respuesta no json"); }
+  if (r.status !== 200) throw kino.error("unavailable", "la fuente respondió " + r.status);
+  try { return JSON.parse(r.body); } catch (e) { throw kino.error("unavailable", "respuesta no json"); }
 }
 
 const cartel = (id) => BASES[0] + "/vod/cartel/" + enc(id) + ".jpg";
