@@ -61,19 +61,22 @@ async function traer(path, headers) {
   let ultimo = null;
   for (const i of orden) {
     const url = BASES[i] + path;
+    let caido = false;
     try {
       const r = await kino.fetch(url, { headers });
       const body = await r.text();
-      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status + " «" + body.slice(0, 80) + "»"); } catch (e) {}
+      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
-      if (r.status !== 401 && r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
-    } catch (e) { ultimo = { status: 0, body: "" }; }
+      if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
+      caido = true;
+    } catch (e) { caido = true; ultimo = { status: 0, body: "" }; }
+    if (!caido) continue;
     try {
       const p = await kino.browser.page(url, { timeoutMs: 11000 });
       const body = textoDeHtml(p.html);
-      try { kino.log("page " + i + " st=" + p.status + " len=" + String(p.html || "").length + " cab=«" + String(p.html || "").slice(0, 100) + "»"); } catch (e) {}
+      try { kino.log("page " + i + " st=" + p.status + " len=" + String(p.html || "").length); } catch (e) {}
       if (p.status === 200 && body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: p.status || 0, body };
     } catch (e) {
@@ -89,9 +92,11 @@ async function cred() {
   if (saved) {
     try {
       const c = JSON.parse(saved);
-      if (c && c.cred && c.caduca * 1000 > Date.now() + 60000) return c.cred;
+      if (c && c.caduca * 1000 > Date.now() + 60000) return c.cred || "";
     } catch (e) {}
   }
+  const sin = Number(await get("sincred"));
+  if (sin && sin > Date.now()) return "";
   const ap = await aparato();
   try {
     const r = await traer("/registrar", {
@@ -103,12 +108,14 @@ async function cred() {
       if (j && j.credencial) {
         const dias = Math.max(1, Number(j.dura_dias) || 180);
         await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
+        await del("sincred");
         return j.credencial;
       }
     }
   } catch (e) {
     try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
   }
+  await set("sincred", Date.now() + 6 * 3600 * 1000);
   return "";
 }
 
@@ -117,11 +124,10 @@ async function api(path, retry = true) {
   const ap = await aparato();
   const h = { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA };
   if (c) h["X-Cred"] = c;
-  try { kino.log("diag llave=" + llave() + " len=" + llave().length + " cred=" + (c ? "si" : "no") + " ap=" + ap.length); } catch (e) {}
   let r = null;
   for (let i = 0; i < 2; i++) {
     r = await traer(path, h);
-    if (r.status === 401 && retry) { await del("cred"); return api(path, false); }
+    if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
     if (r.status === 403 || r.status >= 500 || r.status === 0) { await kino.sleep(600 + i * 900); continue; }
     break;
   }
@@ -294,7 +300,7 @@ export async function resolve(ref) {
   const subtitles = play ? subs(play.subtitulos_url, play.subtitulos) : [];
 
   const directoPlay = !!play &&
-    ((typeof play.play === "string" && false) || (typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
+    ((typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
 
   if (!directoPlay) {
     try { per = await api("/vod/perelman?id=" + enc(id)); }
