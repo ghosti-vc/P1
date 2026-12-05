@@ -21,6 +21,17 @@ const get = async (k) => { try { return await kino.storage.get(k); } catch (e) {
 const set = async (k, v) => { try { await kino.storage.set(k, v); } catch (e) {} };
 const del = async (k) => { try { await kino.storage.remove(k); } catch (e) {} };
 
+const saneado = (r) => String(r).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
+
+function trocear(ref) {
+  const s = String(ref);
+  if (s.indexOf("|") >= 0) {
+    const p = s.split("|");
+    return { tipo: p[0], id: p[1], temp: p[2] };
+  }
+  return { tipo: s.charAt(0), id: s.slice(2), temp: undefined };
+}
+
 const GENRES = {
   "acción": "accion", "accion": "accion", "aventura": "aventura", "animación": "animacion",
   "anime": "anime", "ciencia ficción": "ciencia-ficcion", "comedia": "comedia", "crimen": "crimen",
@@ -147,8 +158,10 @@ const fondo = (id) => BASES[0] + "/vod/fondo/" + enc(id) + ".jpg";
 
 function item(x) {
   const serie = x.tipo === "serie";
+  const ref = (serie ? "s|" : "p|") + x.id;
   return {
-    id: (serie ? "s|" : "p|") + x.id,
+    id: saneado(ref),
+    ref,
     title: x.nombre,
     kind: serie ? "series" : "movie",
     year: x.anio || undefined,
@@ -192,15 +205,16 @@ export async function home() {
 }
 
 export async function search(query) {
-  const q = String(query.q || "").trim();
+  const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
   if (!q) return [];
   const j = await api("/vod/buscar?q=" + enc(q));
-  return (j.items || []).filter((x) => x.tipo === "pelicula" || x.tipo === "serie").slice(0, 100).map(item);
+  const its = (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 100).map(item);
+  try { kino.log("buscar q=" + q + " items=" + (j.items || []).length + " validos=" + its.length); } catch (e) {}
+  return its;
 }
 
 export async function episodes(ref) {
-  const parts = String(ref).split("|");
-  const id = parts[1];
+  const { id, temp } = trocear(ref);
   if (!id) throw kino.error("not_found", "ref sin id");
   const x = await api("/vod/titulo?id=" + enc(id));
   if (x.tipo !== "serie") throw kino.error("not_found", "no es una serie");
@@ -208,7 +222,7 @@ export async function episodes(ref) {
     .filter((t) => t && Number.isFinite(Number(t.n)))
     .sort((a, b) => Number(a.n) - Number(b.n));
   const nums = temporadas.map((t) => Number(t.n));
-  let wanted = parts[2] ? Number(parts[2]) : nums[0];
+  let wanted = temp ? Number(temp) : nums[0];
   if (!nums.includes(wanted)) wanted = nums[0];
 
   const capsDe = (o, n) => {
@@ -237,9 +251,10 @@ export async function episodes(ref) {
       year: x.anio || undefined,
     },
     episodes: caps.map((c) => ({
+      id: saneado("e|" + c.id),
+      ref: "e|" + c.id,
       season: wanted,
       number: Number(c.n),
-      ref: "e|" + c.id,
       title: c.nombre || "Capítulo " + c.n,
       still: fondo(c.id),
     })),
@@ -281,7 +296,7 @@ function urlsDe(o, key, depth, out) {
 
 export async function resolve(ref) {
   const t0 = Date.now();
-  const id = String(ref).split("|")[1];
+  const { id } = trocear(ref);
   if (!id) throw kino.error("not_found", "ref sin id");
   const headers = { "User-Agent": UA };
 
