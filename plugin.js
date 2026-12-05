@@ -64,15 +64,17 @@ async function traer(path, headers) {
     try {
       const r = await kino.fetch(url, { headers });
       const body = await r.text();
+      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status + " «" + body.slice(0, 80) + "»"); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
       if (r.status !== 401 && r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
     } catch (e) { ultimo = { status: 0, body: "" }; }
     try {
-      const p = await kino.browser.page(url, { waitFor: "\\{", timeoutMs: 15000 });
+      const p = await kino.browser.page(url, { timeoutMs: 11000 });
       const body = textoDeHtml(p.html);
-      if (p.status === 200 || body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
+      try { kino.log("page " + i + " st=" + p.status + " len=" + String(p.html || "").length + " cab=«" + String(p.html || "").slice(0, 100) + "»"); } catch (e) {}
+      if (p.status === 200 && body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: p.status || 0, body };
     } catch (e) {
       try { kino.log("page fallo " + ((e && e.code) || e)); } catch (e2) {}
@@ -115,6 +117,7 @@ async function api(path, retry = true) {
   const ap = await aparato();
   const h = { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA };
   if (c) h["X-Cred"] = c;
+  try { kino.log("diag llave=" + llave() + " len=" + llave().length + " cred=" + (c ? "si" : "no") + " ap=" + ap.length); } catch (e) {}
   let r = null;
   for (let i = 0; i < 2; i++) {
     r = await traer(path, h);
@@ -291,7 +294,7 @@ export async function resolve(ref) {
   const subtitles = play ? subs(play.subtitulos_url, play.subtitulos) : [];
 
   const directoPlay = !!play &&
-    ((typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
+    ((typeof play.play === "string" && false) || (typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
 
   if (!directoPlay) {
     try { per = await api("/vod/perelman?id=" + enc(id)); }
