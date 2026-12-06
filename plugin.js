@@ -80,16 +80,18 @@ async function traer(path, headers) {
     try {
       const r = await kino.fetch(url, { headers });
       const body = await r.text();
+      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status + " len=" + body.length); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
       if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
       caido = true;
-    } catch (e) { caido = true; ultimo = { status: 0, body: "" }; }
+    } catch (e) { caido = true; ultimo = { status: 0, body: "" }; try { kino.log("fetch fallo " + ((e && e.message) || e)); } catch (e2) {} }
     if (!caido) continue;
     try {
       const p = await kino.browser.page(url, { timeoutMs: 20000 });
       const body = textoDeHtml(p.html);
+      try { kino.log("page " + i + " st=" + p.status + " len=" + String(p.html || "").length); } catch (e) {}
       if (p.status === 200 && body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: p.status || 0, body };
     } catch (e) {
@@ -179,10 +181,11 @@ async function lista(pais) {
   if (c) {
     try {
       const o = JSON.parse(c);
-      if (o && o.ts && Date.now() - o.ts < TTL && Array.isArray(o.v)) return o.v;
+      if (o && o.ts && Date.now() - o.ts < TTL && Array.isArray(o.v)) { try { kino.log("canales cache " + o.v.length); } catch (e) {} return o.v; }
     } catch (e) {}
   }
   const j = await api("/canales?pais=1&pais_app=" + enc(pais) + "&dev=0");
+  try { kino.log("canales claves=" + Object.keys(j).slice(0, 8).join(",")); } catch (e) {}
   const v = canalesDe(j).map((o) => ({
     id: String(o.id || o.canal_id || o.clave),
     nombre: o.nombre || o.titulo || o.name,
@@ -198,23 +201,29 @@ export async function home() {
 }
 
 export async function liveCategories() {
+  try { kino.log("categorias " + PAISES.length); } catch (e) {}
   return PAISES;
 }
 
 export async function liveChannels({ categoryId, cursor }) {
   const p = PAISES.find((x) => x.id === categoryId) || PAISES[0];
-  const v = await lista(p.country);
-  return {
-    channels: v.slice(0, 500).map((c) => ({
-      id: saneado("c-" + c.id),
-      title: c.nombre,
-      categoryId: p.id,
-      ref: "live|" + c.id,
-      logo: c.logo && /^https?:/i.test(c.logo) ? c.logo : undefined,
-      ...(c.grupo ? {} : {}),
-    })),
-    next: null,
-  };
+  try { kino.log("canales pais=" + p.country + " cursor=" + cursor); } catch (e) {}
+  let v = [];
+  try {
+    v = await lista(p.country);
+  } catch (e) {
+    try { kino.log("canales fallo " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
+    throw e;
+  }
+  try { kino.log("canales n=" + v.length); } catch (e) {}
+  const items = v.slice(0, 500).map((c) => ({
+    id: saneado("c-" + c.id),
+    title: c.nombre,
+    categoryId: p.id,
+    ref: "live|" + c.id,
+    logo: c.logo && /^https?:/i.test(c.logo) ? c.logo : undefined,
+  }));
+  return { channels: items, items, next: null };
 }
 
 export async function liveSearch({ query }) {
@@ -222,10 +231,11 @@ export async function liveSearch({ query }) {
   if (q.length < 2) return [];
   const pais = (await get("ultimo")) || "PE";
   const v = await lista(pais);
-  return v
+  const items = v
     .filter((c) => String(c.nombre).toLowerCase().includes(q))
     .slice(0, 100)
     .map((c) => ({ id: saneado("c-" + c.id), title: c.nombre, ref: "live|" + c.id, logo: c.logo }));
+  return { channels: items, items, next: null };
 }
 
 export async function resolve(ref) {
@@ -234,6 +244,7 @@ export async function resolve(ref) {
   if (!id) throw kino.error("not_found", "ref sin id");
   const headers = { "User-Agent": UA };
   const j = await api("/vod/directo?d=" + enc(id));
+  try { kino.log("directo claves=" + Object.keys(j).join(",")); } catch (e) {}
   const url = j.url || j.directo || j.enlace || j.lista;
   if (!url) throw kino.error("unavailable", "sin señal", {
     userMessage: "Este canal no tiene señal ahora mismo; prueba otro.",
