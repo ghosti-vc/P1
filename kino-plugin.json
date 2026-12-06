@@ -1,13 +1,14 @@
 {
-  "id": "epic-plus",
-  "name": "Epic+",
-  "version": "1.0.8",
+  "id": "epic-canales",
+  "name": "Epic+ En vivo",
+  "version": "1.0.0",
   "apiVersion": 6,
   "entry": "plugin.js",
-  "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
+  "description": "Canales de televisión en vivo de Epic+.",
   "author": "Ghosti-vc",
   "browser": "pages",
   "hosts": ["playlatam.site", "api.entrada-sur.workers.dev"],
   "streamHosts": "any",
-  "capabilities": ["home", "search", "episodes", "resolve"]
+  "liveStreamHosts": "any",
+  "capabilities": ["home", "resolve", "channels"]
 }
