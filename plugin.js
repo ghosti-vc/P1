@@ -22,6 +22,7 @@ const set = async (k, v) => { try { await kino.storage.set(k, v); } catch (e) {}
 const del = async (k) => { try { await kino.storage.remove(k); } catch (e) {} };
 const saneado = (r) => String(r).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
 const mimeDe = (u) => (/\.m3u8(\?|$)/i.test(u) ? HLS : "video/mp2t");
+const esApi = (u) => /^https?:\/\/(playlatam\.site|api\.entrada-sur\.workers\.dev)\//i.test(u);
 
 const PAISES = [
   { id: "pe", title: "Perú", country: "PE" },
@@ -200,9 +201,7 @@ async function lista(pais) {
     } catch (e) {}
   }
   const j = await api("/canales?pais=1&pais_app=" + enc(pais) + "&dev=0");
-  const crudos = canalesDe(j);
-  try { kino.log("ejemplo " + JSON.stringify(crudos[0] || {}).slice(0, 400)); } catch (e) {}
-  const v = crudos.map((o) => ({
+  const v = canalesDe(j).map((o) => ({
     id: String(o.id || o.canal_id || o.clave),
     nombre: o.nombre || o.titulo || o.name,
     logo: o.logo || o.imagen || o.icono,
@@ -223,12 +222,7 @@ export async function liveCategories() {
 export async function liveChannels({ categoryId, cursor }) {
   const p = PAISES.find((x) => x.id === categoryId) || PAISES[0];
   await set("ultimo", p.country);
-  let v = [];
-  try { v = await lista(p.country); } catch (e) {
-    try { kino.log("canales fallo " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
-    throw e;
-  }
-  try { kino.log("canales n=" + v.length + " conurl=" + v.filter((c) => c.url).length); } catch (e) {}
+  const v = await lista(p.country);
   const items = v.slice(0, 500).map((c) => ({
     id: saneado("c-" + c.id),
     title: c.nombre,
@@ -270,13 +264,27 @@ export async function resolve(ref) {
       } catch (e) {}
     }
   }
-  if (ch && ch.url) { try { kino.log("url de lista"); } catch (e) {} return { url: ch.url, mime: mimeDe(ch.url), headers }; }
 
-  for (const ruta of ["/channel/", "/live/", "/hls/", "/vod/directo?d="]) {
+  if (ch && ch.url) {
+    if (esApi(ch.url)) {
+      const path = ch.url.replace(/^https?:\/\/[^/]+/i, "");
+      try {
+        const j = await api(path);
+        const u = j.lista || j.url || j.directo || j.enlace || primeraUrl(j);
+        try { kino.log("perelman " + path + " url=" + (u ? "si" : "no")); } catch (e) {}
+        if (u) return { url: u, mime: mimeDe(u), headers };
+      } catch (e) {
+        try { kino.log("perelman " + path + " " + ((e && e.code) || e)); } catch (e2) {}
+      }
+    } else {
+      return { url: ch.url, mime: mimeDe(ch.url), headers };
+    }
+  }
+
+  for (const ruta of ["/channel/", "/live/", "/hls/"]) {
     try {
       const j = await api(ruta + enc(id));
       const u = primeraUrl(j);
-      try { kino.log("ruta " + ruta + " url=" + (u ? "si" : "no")); } catch (e) {}
       if (u) return { url: u, mime: mimeDe(u), headers };
     } catch (e) {
       try { kino.log("ruta " + ruta + " " + ((e && e.code) || e)); } catch (e2) {}
