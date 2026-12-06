@@ -82,12 +82,16 @@ async function traer(path, headers) {
     try {
       const r = await kino.fetch(url, { headers });
       const body = await r.text();
+      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status + (r.status !== 200 ? " " + String(body).replace(/\s+/g, " ").slice(0, 80) : "")); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
       if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
       caido = true;
-    } catch (e) { caido = true; ultimo = { status: 0, body: "" }; }
+    } catch (e) {
+      caido = true; ultimo = { status: 0, body: "" };
+      try { kino.log("fetch fallo " + i + " " + path.split("?")[0] + " " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
+    }
     if (!caido) continue;
     try {
       const p = await kino.browser.page(url, { timeoutMs: 20000 });
@@ -111,12 +115,13 @@ async function cred() {
     } catch (e) {}
   }
   const sin = Number(await get("sincred"));
-  if (sin && sin > Date.now()) return "";
+  if (sin && sin > Date.now()) { try { kino.log("sin credencial hasta " + new Date(sin).toISOString()); } catch (e) {} return ""; }
   const ap = await aparato();
   try {
     const r = await traer("/registrar", {
       headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
     });
+    try { kino.log("registrar estado=" + r.status); } catch (e) {}
     if (r.status === 200) {
       const j = JSON.parse(r.body);
       if (j && j.credencial) {
@@ -201,6 +206,7 @@ async function lista(pais) {
     } catch (e) {}
   }
   const j = await api("/canales?pais=1&pais_app=" + enc(pais) + "&dev=0");
+  try { kino.log("canales " + pais + " respuesta=" + Object.keys(j || {}).slice(0, 8).join(",")); } catch (e) {}
   const v = canalesDe(j).map((o) => ({
     id: String(o.id || o.canal_id || o.clave),
     nombre: o.nombre || o.titulo || o.name,
