@@ -71,7 +71,7 @@ function bloqueado(html) {
 
 let sembrando = null;
 
-// Una sola página a la vez: el navegador de Kino no admite paralelos.
+// Capture con returnCookiesOnTimeout: devuelve galletas aunque el reto no acabe.
 async function sembrar(forzar) {
   const ya = await galletasSitio();
   const ultimo = Number((await get("sembrado")) || 0);
@@ -79,26 +79,45 @@ async function sembrar(forzar) {
   if (sembrando) return sembrando;
 
   sembrando = (async () => {
-    try {
-      const pg = await kino.browser.page(SITIO, {
-        timeoutMs: 15000,
-        waitFor: 'a[href^="/pelicula/"]',
-        visible: true,
-      });
+    const cab = { Referer: SITIO, "User-Agent": await uaActual() };
+    const guardar = async (pg) => {
       const c = galletasDe(pg);
       const h = String((pg && pg.html) || "");
       if (pg && pg.userAgent) await set("ua", pg.userAgent);
       if (c) {
         await set("galletas", c);
-        await set("sembrado", Date.now());
+        const limpio = /cf_clearance=/.test(c);
+        if (limpio) await set("sembrado", Date.now());
+        log("siembra galletas=" + c.length + " clearance=" + limpio);
       }
       if (h && !bloqueado(h)) {
         await set("home", h);
-        log("siembra ok len=" + h.length);
-      } else {
-        log("siembra sin html util");
+        log("siembra html=" + h.length);
       }
       return c || ya;
+    };
+
+    try {
+      const pg = await kino.browser.capture(SITIO, {
+        timeoutMs: 13000,
+        headers: cab,
+        waitFor: 'a[href^="/pelicula/"]',
+        visible: true,
+        returnCookiesOnTimeout: true,
+      });
+      return await guardar(pg);
+    } catch (e) {
+      log("capture fallo " + ((e && e.code) || e));
+    }
+
+    try {
+      const pg = await kino.browser.page(SITIO, {
+        timeoutMs: 12000,
+        waitFor: 'a[href^="/pelicula/"]',
+        visible: true,
+        headers: cab,
+      });
+      return await guardar(pg);
     } catch (e) {
       log("sembrar fallo " + ((e && e.code) || e));
       return ya;
@@ -149,26 +168,6 @@ async function pagina(ruta) {
       log("paso con sesion " + ruta);
       return x.html;
     }
-  }
-
-  try {
-    const pg = await kino.browser.page(url, {
-      timeoutMs: 15000,
-      waitFor: 'a[href^="/pelicula/"], a[href^="/serie/"], iframe[src]',
-      visible: true,
-      headers: await cabecerasSitio(ck),
-    });
-    const h = String((pg && pg.html) || "");
-    const c2 = galletasDe(pg);
-    if (pg && pg.userAgent) await set("ua", pg.userAgent);
-    if (c2) {
-      await set("galletas", c2);
-      await set("sembrado", Date.now());
-    }
-    if (h && !bloqueado(h)) return h;
-    log("pagina bloqueada " + ruta);
-  } catch (e) {
-    log("page fallo " + ((e && e.code) || e));
   }
 
   throw kino.error("unavailable", "sin respuesta " + x.status, {
@@ -234,16 +233,15 @@ function tarjetas(html) {
 }
 
 export async function home() {
+  const t0 = Date.now();
   const ck = await sembrar(false);
 
-  const filas = [];
   const fuentes = [
     ["/", "Recién agregado", null],
     ["/peliculas", "Películas", "peliculas"],
     ["/series", "Series", "series"],
   ];
 
-  // La portada sale de la siembra o de caché; nunca se abre el navegador tres veces.
   let portada = await get("home");
   if (bloqueado(portada)) {
     const x = await traer(SITIO, ck);
@@ -253,17 +251,18 @@ export async function home() {
     }
   }
 
+  const filas = [];
   for (let i = 0; i < fuentes.length; i++) {
     const f = fuentes[i];
     try {
       let its = [];
       if (i === 0) {
         its = tarjetas(portada || "").slice(0, 40);
-      } else {
+      } else if (Date.now() - t0 < 16000) {
         const x = await traer(BASE + f[0], ck);
         if (x.status === 200 && !bloqueado(x.html)) its = tarjetas(x.html).slice(0, 40);
       }
-      log("fila " + f[1] + " n=" + its.length);
+      log("fila " + f[1] + " n=" + its.length + " t=" + (Date.now() - t0));
       if (!its.length) continue;
       const genre = f[2] || (its[0].kind === "series" ? "series" : "peliculas");
       filas.push({ id: "r" + i, title: f[1], genre, items: its });
@@ -272,19 +271,8 @@ export async function home() {
     }
   }
 
-  if (!filas.length) {
-    // Última salida: una sola página, la portada, ya visible.
-    try {
-      const h = await pagina("/");
-      const its = tarjetas(h).slice(0, 40);
-      if (its.length) filas.push({ id: "r0", title: "Recién agregado", genre: "peliculas", items: its });
-    } catch (e) {
-      log("home pagina fallo " + ((e && e.code) || e));
-    }
-  }
-
   if (!filas.length) throw kino.error("unavailable", "home vacio", {
-    userMessage: "Abre el plugin otra vez: la primera carga solo prepara la sesión.",
+    userMessage: "Primera carga: deja que se abra el reto, resuélvelo si te lo pide y vuelve a entrar al plugin.",
   });
   return filas;
 }
