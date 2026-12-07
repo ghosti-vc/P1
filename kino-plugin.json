@@ -7,7 +7,7 @@
   "author": "ghosti-vc",
   "language": "es",
   "nsfw": false,
-  "entrada": "main.js",
+  "entry": "main.js",
   "fetchHosts": [
     "sololatino.net",
     "image.tmdb.org"
