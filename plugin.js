@@ -111,6 +111,7 @@ async function guardarPg(pg) {
 
 let sembrando = null;
 
+// En home solo hay page() y no pasa el reto: se le da poco tiempo.
 async function sembrar(forzar) {
   const ya = await galletasSitio();
   const ultimo = Number((await get("sembrado")) || 0);
@@ -120,9 +121,8 @@ async function sembrar(forzar) {
   sembrando = (async () => {
     try {
       const pg = await kino.browser.page(SITIO, {
-        timeoutMs: 17500,
+        timeoutMs: 9000,
         waitFor: 'a[href^="/pelicula/"]',
-        visible: true,
         headers: { Referer: SITIO, "User-Agent": await uaActual() },
       });
       const r = await guardarPg(pg);
@@ -142,17 +142,19 @@ async function sembrar(forzar) {
   return sembrando;
 }
 
-// capture solo está permitido en resolve: es la vía que sí pasa el reto.
-async function sembrarResolve(url) {
+// capture solo está permitido en resolve y exige URL absoluta.
+async function sembrarResolve(ruta) {
+  const abs = /^https?:\/\//i.test(ruta) ? ruta : BASE + ruta;
   try {
-    const pg = await kino.browser.capture(url, {
-      timeoutMs: 20000,
+    const pg = await kino.browser.capture(abs, {
+      timeoutMs: 22000,
       headers: { Referer: SITIO, "User-Agent": await uaActual() },
-      waitFor: 'iframe[src], a[href^="/pelicula/"]',
+      waitFor: 'iframe[src], a[href^="/pelicula/"], video',
       visible: true,
       returnCookiesOnTimeout: true,
     });
     const r = await guardarPg(pg);
+    log("captura html=" + r.html.length);
     return r;
   } catch (e) {
     log("captura siembra fallo " + ((e && e.code) || e));
@@ -292,7 +294,7 @@ export async function home() {
       let its = [];
       if (i === 0) {
         its = tarjetas(portada || "").slice(0, 40);
-      } else if (Date.now() - t0 < 17000) {
+      } else if (Date.now() - t0 < 12000) {
         const x = await traer(BASE + f[0], ck);
         if (x.status === 200 && !bloqueado(x.html)) its = tarjetas(x.html).slice(0, 40);
       }
@@ -305,7 +307,6 @@ export async function home() {
     }
   }
 
-  // Nunca dejar la portada vacía: sin catálogo se ofrece el arranque fijo.
   if (!filas.length) filas.push(filaArranque());
   return filas;
 }
@@ -541,6 +542,7 @@ export async function resolve(ref) {
     : p.tipo === "s"
       ? "/serie/" + p.slug
       : "/pelicula/" + p.slug;
+  log("resolve " + url);
 
   let ck = await galletasSitio();
   let lista = [];
