@@ -1,14 +1,26 @@
 {
-  "id": "alexiptv",
-  "name": "Alex IPTV",
-  "version": "1.1.0",
+  "id": "doramax",
+  "name": "DoramaX",
+  "description": "K-dramas en español latino, en emisión, K-Dramas, películas.",
+  "author": "Ghosti-vc",
+  "version": "1.6.50",
   "apiVersion": 9,
   "entry": "plugin.js",
-  "description": "Canales en vivo agrupados por categoría, desde listas M3U.",
-  "author": "Ghosti-vc",
-  "browser": "pages",
-  "hosts": ["raw.githubusercontent.com", "i.imgur.com", "upload.wikimedia.org"],
-  "streamHosts": "any",
+  "capabilities": ["home", "browse", "search", "episodes", "resolve"],
+  "hosts": [
+    "tudorama.com",
+    "www.tudorama.com",
+    "cdn.tudorama.com",
+    "www.doramasyt.com",
+    "doramasyt.com",
+    "image.tmdb.org",
+    "pixeldrain.com",
+    "user-api.fluxcedene.net",
+    "doramasflix.io",
+    "doramaslat.com",
+    "www.doramaslat.com"
+  ],
+  "browser": true,
   "fetchHosts": "any",
-  "capabilities": ["home", "search", "resolve"]
+  "streamHosts": "any"
 }
