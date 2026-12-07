@@ -8,7 +8,7 @@
   "language": "es",
   "nsfw": false,
   "entry": "main.js",
-  "fetchHosts": [
+  "hosts": [
     "sololatino.net",
     "image.tmdb.org"
   ],
