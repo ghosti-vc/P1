@@ -6,7 +6,13 @@ const CF = /just a moment|cf-chl|challenge-platform|cf-turnstile/i;
 const LOGIN = /<input[^>]+name=["']password["']/i;
 const enc = encodeURIComponent;
 
-// Arranque fijo: sirve para entrar a resolve cuando Cloudflare tapa el catálogo.
+// Lectores que sí atraviesan el reto. Se prueban en orden.
+const PROXIES = [
+  (u) => "https://r.jina.ai/" + u,
+  (u) => "https://api.allorigins.win/raw?url=" + enc(u),
+  (u) => "https://corsproxy.io/?url=" + enc(u),
+];
+
 const ARRANQUE = [
   ["p", "perfectos-mentirosos", "Perfectos mentirosos"],
   ["p", "puedes-verlo-todo", "Puedes verlo todo"],
@@ -62,7 +68,7 @@ function metaDe(html, prop) {
   return b ? b[1] : "";
 }
 
-// ---------- sesión invitada ----------
+// ---------- sesión ----------
 
 function galletasDe(pg) {
   const c = (pg && pg.cookies) || null;
@@ -96,102 +102,54 @@ async function cabecerasSitio(cookie) {
   return h;
 }
 
-async function guardarPg(pg) {
-  const c = galletasDe(pg);
-  const h = String((pg && pg.html) || "");
-  if (pg && pg.userAgent) await set("ua", pg.userAgent);
-  if (c) {
-    await set("galletas", c);
-    const limpio = /cf_clearance=/.test(c);
-    if (limpio) await set("sembrado", Date.now());
-    log("galletas=" + c.length + " clearance=" + limpio);
-  }
-  return { cookie: c, html: h };
-}
-
-let sembrando = null;
-
-// En home solo hay page() y no pasa el reto: se le da poco tiempo.
-async function sembrar(forzar) {
-  const ya = await galletasSitio();
-  const ultimo = Number((await get("sembrado")) || 0);
-  if (!forzar && ya && Date.now() - ultimo < 6 * 3600 * 1000) return ya;
-  if (sembrando) return sembrando;
-
-  sembrando = (async () => {
-    try {
-      const pg = await kino.browser.page(SITIO, {
-        timeoutMs: 9000,
-        waitFor: 'a[href^="/pelicula/"]',
-        headers: { Referer: SITIO, "User-Agent": await uaActual() },
-      });
-      const r = await guardarPg(pg);
-      if (r.html && !bloqueado(r.html)) {
-        await set("home", r.html);
-        log("siembra html=" + r.html.length);
-      }
-      return r.cookie || ya;
-    } catch (e) {
-      log("sembrar fallo " + ((e && e.code) || e));
-      return ya;
-    } finally {
-      sembrando = null;
-    }
-  })();
-
-  return sembrando;
-}
-
-// capture solo está permitido en resolve y exige URL absoluta.
-async function sembrarResolve(ruta) {
-  const abs = /^https?:\/\//i.test(ruta) ? ruta : BASE + ruta;
-  try {
-    const pg = await kino.browser.capture(abs, {
-      timeoutMs: 22000,
-      headers: { Referer: SITIO, "User-Agent": await uaActual() },
-      waitFor: 'iframe[src], a[href^="/pelicula/"], video',
-      visible: true,
-      returnCookiesOnTimeout: true,
-    });
-    const r = await guardarPg(pg);
-    log("captura html=" + r.html.length);
-    return r;
-  } catch (e) {
-    log("captura siembra fallo " + ((e && e.code) || e));
-    return { cookie: "", html: "" };
-  }
-}
-
 // ---------- red ----------
 
-async function traer(url, cookie) {
+async function traerDirecto(url, cookie) {
   try {
     const r = await kino.fetch(url, { headers: await cabecerasSitio(cookie) });
-    return { status: r.status, html: await cuerpo(r) };
+    return { status: r.status, html: await cuerpo(r), via: "directo" };
   } catch (e) {
     log("fetch fallo " + ((e && e.code) || e));
-    return { status: 0, html: "" };
+    return { status: 0, html: "", via: "directo" };
   }
+}
+
+async function traerProxy(url) {
+  for (let i = 0; i < PROXIES.length; i++) {
+    const pu = PROXIES[i](url);
+    const host = origen(pu).replace(/^https?:\/\//, "");
+    try {
+      const r = await kino.fetch(pu, {
+        headers: {
+          "User-Agent": await uaActual(),
+          Accept: "text/html,text/plain,*/*",
+          "X-Return-Format": "html",
+        },
+      });
+      const h = await cuerpo(r);
+      if (r.status === 200 && h && !bloqueado(h)) {
+        log("proxy ok " + host + " len=" + h.length);
+        return { status: 200, html: h, via: host };
+      }
+      log("proxy " + host + "=" + r.status + " len=" + h.length);
+    } catch (e) {
+      log("proxy fallo " + host + " " + ((e && e.code) || e));
+    }
+  }
+  return { status: 0, html: "", via: "" };
+}
+
+async function traer(url, cookie) {
+  const d = await traerDirecto(url, cookie);
+  if (d.status === 200 && !bloqueado(d.html)) return d;
+  return traerProxy(url);
 }
 
 async function pagina(ruta) {
   const url = /^https?:\/\//i.test(ruta) ? ruta : BASE + ruta;
-
-  let ck = await galletasSitio();
-  let x = await traer(url, ck);
+  const x = await traer(url, await galletasSitio());
   if (x.status === 404) throw kino.error("not_found", "404 " + ruta);
   if (x.status === 200 && !bloqueado(x.html)) return x.html;
-
-  await set("galletas", "");
-  ck = await sembrar(true);
-  if (ck) {
-    x = await traer(url, ck);
-    if (x.status === 200 && !bloqueado(x.html)) {
-      log("paso con sesion " + ruta);
-      return x.html;
-    }
-  }
-
   throw kino.error("unavailable", "sin respuesta " + x.status, {
     userMessage: "SoloLatino no responde ahora mismo; vuelve a intentarlo en un momento.",
   });
@@ -219,12 +177,12 @@ function tarjetas(html) {
   const vistos = new Set();
   const out = [];
   let anclas = [];
-  try { anclas = kino.html.select(html, 'a[href^="/pelicula/"], a[href^="/serie/"]'); }
+  try { anclas = kino.html.select(html, 'a[href*="/pelicula/"], a[href*="/serie/"]'); }
   catch (e) { log("select fallo " + ((e && e.message) || e)); return out; }
 
   for (const a of anclas) {
     const href = String((a.attrs && a.attrs.href) || "");
-    const m = /^\/(pelicula|serie)\/([^\/?#]+)\/?$/.exec(href);
+    const m = /(?:https?:\/\/[^\/]+)?\/(pelicula|serie)\/([^\/?#]+)\/?$/.exec(href);
     if (!m) continue;
     const tipo = m[1], slug = m[2];
     const id = tipo + ":" + slug;
@@ -257,7 +215,7 @@ function tarjetas(html) {
 function filaArranque() {
   return {
     id: "arranque",
-    title: "Toca uno para activar la sesión",
+    title: "Arranque",
     genre: "peliculas",
     items: ARRANQUE.map(([t, slug, titulo]) => ({
       id: saneado(t + "|" + slug),
@@ -269,18 +227,7 @@ function filaArranque() {
 }
 
 export async function home() {
-  const t0 = Date.now();
-  const ck = await sembrar(false);
-
-  let portada = await get("home");
-  if (bloqueado(portada)) {
-    const x = await traer(SITIO, ck);
-    if (x.status === 200 && !bloqueado(x.html)) {
-      portada = x.html;
-      await set("home", portada);
-    }
-  }
-
+  const ck = await galletasSitio();
   const filas = [];
   const fuentes = [
     ["/", "Recién agregado", null],
@@ -291,14 +238,9 @@ export async function home() {
   for (let i = 0; i < fuentes.length; i++) {
     const f = fuentes[i];
     try {
-      let its = [];
-      if (i === 0) {
-        its = tarjetas(portada || "").slice(0, 40);
-      } else if (Date.now() - t0 < 12000) {
-        const x = await traer(BASE + f[0], ck);
-        if (x.status === 200 && !bloqueado(x.html)) its = tarjetas(x.html).slice(0, 40);
-      }
-      log("fila " + f[1] + " n=" + its.length + " t=" + (Date.now() - t0));
+      const x = await traer(BASE + f[0], ck);
+      const its = x.status === 200 ? tarjetas(x.html).slice(0, 40) : [];
+      log("fila " + f[1] + " n=" + its.length + " via=" + x.via);
       if (!its.length) continue;
       const genre = f[2] || (its[0].kind === "series" ? "series" : "peliculas");
       filas.push({ id: "r" + i, title: f[1], genre, items: its });
@@ -315,8 +257,9 @@ export async function search(query) {
   const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
   if (!q) return [];
   try {
-    const its = tarjetas(await pagina("/buscar?q=" + enc(q))).slice(0, 100);
-    log("buscar q=" + q + " n=" + its.length);
+    const x = await traer(BASE + "/buscar?q=" + enc(q), await galletasSitio());
+    const its = x.status === 200 ? tarjetas(x.html).slice(0, 100) : [];
+    log("buscar q=" + q + " n=" + its.length + " via=" + x.via);
     if (its.length) return its;
   } catch (e) {
     log("buscar fallo " + ((e && e.code) || e));
@@ -390,7 +333,7 @@ export async function episodes(ref) {
 
 // ---------- servidores ----------
 
-const FUERA = /youtube\.com|youtu\.be|googletagmanager|google-analytics|doubleclick|facebook\.com|twitter\.com|disqus|histats|gstatic/i;
+const FUERA = /youtube\.com|youtu\.be|googletagmanager|google-analytics|doubleclick|facebook\.com|twitter\.com|disqus|histats|gstatic|r\.jina\.ai|allorigins|corsproxy/i;
 
 function servidores(html) {
   const out = [];
@@ -544,16 +487,8 @@ export async function resolve(ref) {
       : "/pelicula/" + p.slug;
   log("resolve " + url);
 
-  let ck = await galletasSitio();
-  let lista = [];
-
-  if (!ck) {
-    const s = await sembrarResolve(url);
-    if (s.cookie) ck = s.cookie;
-    if (s.html && !bloqueado(s.html)) lista = servidores(s.html);
-  }
-
-  if (!lista.length) lista = await listaDeServidores(url);
+  const ck = await galletasSitio();
+  const lista = await listaDeServidores(url);
   log("srv=" + lista.length);
   if (!lista.length) throw kino.error("unavailable", "sin servidores", {
     userMessage: "Este título no tiene servidores disponibles ahora mismo.",
@@ -578,7 +513,7 @@ export async function resolve(ref) {
   const t0 = Date.now();
   let ultimo = null, respaldo = null;
   for (const i of orden) {
-    if (Date.now() - t0 > 40000) break;
+    if (Date.now() - t0 > 35000) break;
     const s = lista[i];
     const host = hostDe(s);
     try {
@@ -589,7 +524,6 @@ export async function resolve(ref) {
       const headers = cabecerasDe(media, s.url);
       const ckMedia = galletasDe(pg);
       if (ckMedia) headers["Cookie"] = ckMedia;
-      else if (ck) headers["Cookie"] = ck;
       if (pg && pg.userAgent) headers["User-Agent"] = pg.userAgent;
       log("media " + origen(media.url).replace(/^https?:\/\//, "") + " hdr=" + Object.keys(headers).join(","));
 
