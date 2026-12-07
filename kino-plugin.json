@@ -1,14 +1,14 @@
 {
-  "id": "sololatino",
-  "name": "SoloLatino",
-  "version": "1.2.9",
+  "id": "alexiptv",
+  "name": "Alex IPTV",
+  "version": "1.0.0",
   "apiVersion": 9,
   "entry": "plugin.js",
-  "description": "Películas y series en español latino de SoloLatino.",
+  "description": "Canales en vivo desde listas M3U.",
   "author": "Ghosti-vc",
   "browser": "pages",
-  "hosts": ["sololatino.net", "image.tmdb.org"],
+  "hosts": ["raw.githubusercontent.com", "i.imgur.com", "upload.wikimedia.org"],
   "streamHosts": "any",
   "fetchHosts": "any",
-  "capabilities": ["home", "search", "episodes", "resolve"]
+  "capabilities": ["home", "search", "resolve"]
 }
