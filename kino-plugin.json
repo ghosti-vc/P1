@@ -1,10 +1,10 @@
 {
   "id": "alexiptv",
   "name": "Alex IPTV",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 9,
   "entry": "plugin.js",
-  "description": "Canales en vivo desde listas M3U.",
+  "description": "Canales en vivo agrupados por categoría, desde listas M3U.",
   "author": "Ghosti-vc",
   "browser": "pages",
   "hosts": ["raw.githubusercontent.com", "i.imgur.com", "upload.wikimedia.org"],
