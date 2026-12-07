@@ -3,6 +3,7 @@ const SITIO = BASE + "/";
 const UA = "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 const HLS = "application/vnd.apple.mpegurl";
 const CF = /just a moment|cf-chl|challenge-platform|cf-turnstile/i;
+const LOGIN = /<input[^>]+name=["']password["']/i;
 const enc = encodeURIComponent;
 
 const log = (m) => { try { kino.log(m); } catch (e) {} };
@@ -45,37 +46,111 @@ function metaDe(html, prop) {
   return b ? b[1] : "";
 }
 
+// ---------- sesión invitada ----------
+
+function galletasDe(pg) {
+  const c = (pg && pg.cookies) || null;
+  if (!c) return "";
+  return Object.keys(c).map((k) => k + "=" + c[k]).join("; ");
+}
+
+async function galletasSitio() {
+  return (await get("galletas")) || "";
+}
+
+// Abre la portada una vez y se queda con laravel_session y cf_clearance.
+async function sembrar(forzar) {
+  const ya = await galletasSitio();
+  const ultimo = Number((await get("sembrado")) || 0);
+  if (!forzar && ya && Date.now() - ultimo < 6 * 3600 * 1000) return ya;
+  try {
+    const pg = await kino.browser.page(SITIO, { timeoutMs: 20000 });
+    const c = galletasDe(pg);
+    if (c) {
+      await set("galletas", c);
+      await set("sembrado", Date.now());
+      log("sesion invitada lista");
+      return c;
+    }
+    return ya;
+  } catch (e) {
+    log("sembrar fallo " + ((e && e.code) || e));
+    return ya;
+  }
+}
+
+function cabecerasSitio(cookie) {
+  const h = {
+    "User-Agent": UA,
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "es-419,es;q=0.9",
+    Referer: SITIO,
+  };
+  if (cookie) h.Cookie = cookie;
+  return h;
+}
+
+// Muro de login o Cloudflare, solo cuando además no hay catálogo en la página.
+function bloqueado(html) {
+  if (!html) return true;
+  if (CF.test(html.slice(0, 4000))) return true;
+  if (!LOGIN.test(html)) return false;
+  return !/\/pelicula\/|\/serie\//.test(html);
+}
+
 // ---------- red ----------
 
 async function pagina(ruta) {
   const url = /^https?:\/\//i.test(ruta) ? ruta : BASE + ruta;
   let status = 0, html = "";
+
+  const pedirHtml = async (cookie) => {
+    const r = await kino.fetch(url, { headers: cabecerasSitio(cookie) });
+    return { status: r.status, html: await cuerpo(r) };
+  };
+
+  let ck = await sembrar(false);
   try {
-    const r = await kino.fetch(url, {
-      headers: {
-        "User-Agent": UA,
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "es-419,es;q=0.9",
-        Referer: SITIO,
-      },
-    });
-    status = r.status;
-    html = await cuerpo(r);
+    const x = await pedirHtml(ck);
+    status = x.status;
+    html = x.html;
   } catch (e) {
     log("fetch fallo " + ((e && e.code) || e));
   }
   if (status === 404) throw kino.error("not_found", "404 " + ruta);
-  if (status === 200 && html && !CF.test(html.slice(0, 4000))) return html;
+  if (status === 200 && !bloqueado(html)) return html;
 
-  // Cloudflare o red caída: se intenta con la página oculta de Kino (no resuelve captchas).
+  // Segundo intento con sesión recién sembrada.
+  ck = await sembrar(true);
+  if (ck) {
+    try {
+      const x = await pedirHtml(ck);
+      status = x.status;
+      html = x.html;
+      if (status === 200 && !bloqueado(html)) {
+        log("paso con sesion " + ruta);
+        return html;
+      }
+    } catch (e) {
+      log("reintento fallo " + ((e && e.code) || e));
+    }
+  }
+
+  // Último recurso: página oculta con las mismas galletas.
   try {
-    const pg = await kino.browser.page(url, { timeoutMs: 18000 });
+    const pg = await kino.browser.page(url, { timeoutMs: 18000, headers: cabecerasSitio(ck) });
     const h = String((pg && pg.html) || "");
-    if (h && !CF.test(h.slice(0, 4000))) return h;
+    const c2 = galletasDe(pg);
+    if (c2) {
+      await set("galletas", c2);
+      await set("sembrado", Date.now());
+    }
+    if (h && !bloqueado(h)) return h;
     log("pagina bloqueada " + ruta);
   } catch (e) {
     log("page fallo " + ((e && e.code) || e));
   }
+
   throw kino.error("unavailable", "sin respuesta " + status, {
     userMessage: "SoloLatino no responde ahora mismo; vuelve a intentarlo en un momento.",
   });
@@ -309,12 +384,6 @@ function cabecerasDe(media, embed) {
   return out;
 }
 
-function galletas(pg) {
-  const c = (pg && pg.cookies) || null;
-  if (!c) return "";
-  return Object.keys(c).map((k) => k + "=" + c[k]).join("; ");
-}
-
 async function mirar(url, headers) {
   const completo = /\.m3u8|master\.txt/i.test(url);
   try {
@@ -350,9 +419,12 @@ function mejorVariante(txt, base) {
 }
 
 async function capturar(u) {
+  const ck = await galletasSitio();
+  const cabeceras = { Referer: SITIO };
+  if (ck) cabeceras.Cookie = ck;
   const opciones = {
     timeoutMs: 14000,
-    headers: { Referer: SITIO },
+    headers: cabeceras,
     match: "\\.m3u8|master\\.txt|videoplayback|/hls/",
     returnCookiesOnTimeout: true,
   };
@@ -386,6 +458,7 @@ export async function resolve(ref) {
     ? "/serie/" + p.slug + "/temporada-" + p.temp + "/episodio-" + p.ep
     : "/pelicula/" + p.slug;
 
+  const ck = await sembrar(false);
   const lista = await listaDeServidores(url);
   log("srv=" + lista.length);
   if (!lista.length) throw kino.error("unavailable", "sin servidores", {
@@ -395,58 +468,13 @@ export async function resolve(ref) {
   for (let i = 0; i < lista.length; i++) {
     if (/\.(m3u8|mp4)(\?|$)/i.test(lista[i].url)) {
       log("directo " + lista[i].nombre);
-      return armar(lista[i].url, { "User-Agent": UA, Referer: SITIO }, lista[i].nombre, null);
+      const h = { "User-Agent": UA, Referer: SITIO };
+      if (ck) h.Cookie = ck;
+      return armar(lista[i].url, h, lista[i].nombre, null);
     }
   }
 
   const malos = await fallos();
   const hostDe = (x) => origen(x.url).replace(/^https?:\/\//, "");
   const orden = lista.map((x, i) => i)
-    .sort((a, b) => (malos[hostDe(lista[a])] || []).length - (malos[hostDe(lista[b])] || []).length || a - b)
-    .slice(0, 6);
-  log("orden " + orden.map((i) => hostDe(lista[i])).join(" > "));
-
-  const t0 = Date.now();
-  let ultimo = null, respaldo = null;
-  for (const i of orden) {
-    if (Date.now() - t0 > 40000) break;
-    const s = lista[i];
-    const host = hostDe(s);
-    try {
-      log("captura " + s.nombre + " " + host);
-      const { pg, media } = await capturar(s.url);
-      if (!media || !media.url) { log("sin media"); await anotarFallo(host); continue; }
-
-      const headers = cabecerasDe(media, s.url);
-      const ck = galletas(pg);
-      if (ck) headers["Cookie"] = ck;
-      if (pg && pg.userAgent) headers["User-Agent"] = pg.userAgent;
-      log("media " + origen(media.url).replace(/^https?:\/\//, "") + " hdr=" + Object.keys(headers).join(","));
-
-      let u = media.url;
-      if (!respaldo) respaldo = armar(u, headers, s.nombre, pg);
-      if (/\.mp4(\?|$)/i.test(u)) return armar(u, headers, s.nombre, pg);
-
-      const m1 = await mirar(u, headers);
-      if (!m1.ok) { log("servidor descartado " + s.nombre); await anotarFallo(host); continue; }
-      if (m1.txt.indexOf("#EXT-X-STREAM-INF") >= 0) {
-        const v = mejorVariante(m1.txt, u);
-        if (v) {
-          const m2 = await mirar(v, headers);
-          if (!m2.ok) { log("variante bloqueada, sigo"); await anotarFallo(host); continue; }
-          if (consulta(u)) u = v;
-        }
-      }
-      return armar(u, headers, s.nombre, pg);
-    } catch (e) {
-      ultimo = e;
-      log("captura fallo " + ((e && e.code) || e));
-      if (e && e.code === "busy") break;
-      await anotarFallo(host);
-    }
-  }
-  if (respaldo) return respaldo;
-  throw kino.error("unavailable", (ultimo && ultimo.code) || "sin enlace", {
-    userMessage: "Los servidores de este título no dieron enlace; prueba otro momento.",
-  });
-}
+    .sort((a, b) => (malos[hostDe(lista[a])] ||
