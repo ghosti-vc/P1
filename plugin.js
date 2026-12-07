@@ -69,9 +69,33 @@ function bloqueado(html) {
   return !/\/pelicula\/|\/serie\//.test(html);
 }
 
+async function cabecerasSitio(cookie) {
+  const h = {
+    "User-Agent": await uaActual(),
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "es-419,es;q=0.9",
+    Referer: SITIO,
+  };
+  if (cookie) h.Cookie = cookie;
+  return h;
+}
+
+async function guardarPg(pg) {
+  const c = galletasDe(pg);
+  const h = String((pg && pg.html) || "");
+  if (pg && pg.userAgent) await set("ua", pg.userAgent);
+  if (c) {
+    await set("galletas", c);
+    const limpio = /cf_clearance=/.test(c);
+    if (limpio) await set("sembrado", Date.now());
+    log("galletas=" + c.length + " clearance=" + limpio);
+  }
+  return { cookie: c, html: h };
+}
+
 let sembrando = null;
 
-// Capture con returnCookiesOnTimeout: devuelve galletas aunque el reto no acabe.
+// En home solo hay page(): se le da casi todo el presupuesto de 20 s.
 async function sembrar(forzar) {
   const ya = await galletasSitio();
   const ultimo = Number((await get("sembrado")) || 0);
@@ -79,45 +103,19 @@ async function sembrar(forzar) {
   if (sembrando) return sembrando;
 
   sembrando = (async () => {
-    const cab = { Referer: SITIO, "User-Agent": await uaActual() };
-    const guardar = async (pg) => {
-      const c = galletasDe(pg);
-      const h = String((pg && pg.html) || "");
-      if (pg && pg.userAgent) await set("ua", pg.userAgent);
-      if (c) {
-        await set("galletas", c);
-        const limpio = /cf_clearance=/.test(c);
-        if (limpio) await set("sembrado", Date.now());
-        log("siembra galletas=" + c.length + " clearance=" + limpio);
-      }
-      if (h && !bloqueado(h)) {
-        await set("home", h);
-        log("siembra html=" + h.length);
-      }
-      return c || ya;
-    };
-
-    try {
-      const pg = await kino.browser.capture(SITIO, {
-        timeoutMs: 13000,
-        headers: cab,
-        waitFor: 'a[href^="/pelicula/"]',
-        visible: true,
-        returnCookiesOnTimeout: true,
-      });
-      return await guardar(pg);
-    } catch (e) {
-      log("capture fallo " + ((e && e.code) || e));
-    }
-
     try {
       const pg = await kino.browser.page(SITIO, {
-        timeoutMs: 12000,
+        timeoutMs: 17500,
         waitFor: 'a[href^="/pelicula/"]',
         visible: true,
-        headers: cab,
+        headers: { Referer: SITIO, "User-Agent": await uaActual() },
       });
-      return await guardar(pg);
+      const r = await guardarPg(pg);
+      if (r.html && !bloqueado(r.html)) {
+        await set("home", r.html);
+        log("siembra html=" + r.html.length);
+      }
+      return r.cookie || ya;
     } catch (e) {
       log("sembrar fallo " + ((e && e.code) || e));
       return ya;
@@ -129,15 +127,22 @@ async function sembrar(forzar) {
   return sembrando;
 }
 
-async function cabecerasSitio(cookie) {
-  const h = {
-    "User-Agent": await uaActual(),
-    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "es-419,es;q=0.9",
-    Referer: SITIO,
-  };
-  if (cookie) h.Cookie = cookie;
-  return h;
+// capture solo está permitido en resolve: se usa ahí para forzar la sesión.
+async function sembrarResolve(url) {
+  try {
+    const pg = await kino.browser.capture(url, {
+      timeoutMs: 20000,
+      headers: { Referer: SITIO, "User-Agent": await uaActual() },
+      waitFor: 'iframe[src], a[href^="/pelicula/"]',
+      visible: true,
+      returnCookiesOnTimeout: true,
+    });
+    const r = await guardarPg(pg);
+    return r;
+  } catch (e) {
+    log("captura siembra fallo " + ((e && e.code) || e));
+    return { cookie: "", html: "" };
+  }
 }
 
 // ---------- red ----------
@@ -236,12 +241,6 @@ export async function home() {
   const t0 = Date.now();
   const ck = await sembrar(false);
 
-  const fuentes = [
-    ["/", "Recién agregado", null],
-    ["/peliculas", "Películas", "peliculas"],
-    ["/series", "Series", "series"],
-  ];
-
   let portada = await get("home");
   if (bloqueado(portada)) {
     const x = await traer(SITIO, ck);
@@ -252,13 +251,19 @@ export async function home() {
   }
 
   const filas = [];
+  const fuentes = [
+    ["/", "Recién agregado", null],
+    ["/peliculas", "Películas", "peliculas"],
+    ["/series", "Series", "series"],
+  ];
+
   for (let i = 0; i < fuentes.length; i++) {
     const f = fuentes[i];
     try {
       let its = [];
       if (i === 0) {
         its = tarjetas(portada || "").slice(0, 40);
-      } else if (Date.now() - t0 < 16000) {
+      } else if (Date.now() - t0 < 17000) {
         const x = await traer(BASE + f[0], ck);
         if (x.status === 200 && !bloqueado(x.html)) its = tarjetas(x.html).slice(0, 40);
       }
@@ -272,7 +277,7 @@ export async function home() {
   }
 
   if (!filas.length) throw kino.error("unavailable", "home vacio", {
-    userMessage: "Primera carga: deja que se abra el reto, resuélvelo si te lo pide y vuelve a entrar al plugin.",
+    userMessage: "Deja que la ventana termine de cargar y vuelve a entrar al plugin.",
   });
   return filas;
 }
@@ -496,8 +501,18 @@ export async function resolve(ref) {
     ? "/serie/" + p.slug + "/temporada-" + p.temp + "/episodio-" + p.ep
     : "/pelicula/" + p.slug;
 
-  const ck = await sembrar(false);
-  const lista = await listaDeServidores(url);
+  let ck = await galletasSitio();
+  let lista = [];
+
+  // Sin sesión: capture de la propia ficha (aquí sí está permitido) y se
+  // aprovecha el HTML para sacar los servidores sin otra petición.
+  if (!ck) {
+    const s = await sembrarResolve(url);
+    if (s.cookie) ck = s.cookie;
+    if (s.html && !bloqueado(s.html)) lista = servidores(s.html);
+  }
+
+  if (!lista.length) lista = await listaDeServidores(url);
   log("srv=" + lista.length);
   if (!lista.length) throw kino.error("unavailable", "sin servidores", {
     userMessage: "Este título no tiene servidores disponibles ahora mismo.",
@@ -563,4 +578,4 @@ export async function resolve(ref) {
   throw kino.error("unavailable", (ultimo && ultimo.code) || "sin enlace", {
     userMessage: "Los servidores de este título no dieron enlace; prueba otro momento.",
   });
-} 
+}
