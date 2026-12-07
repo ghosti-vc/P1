@@ -1,25 +1,14 @@
 {
-  "apiVersion": 9,
   "id": "sololatino",
   "name": "SoloLatino",
-  "version": "1.0.0",
-  "description": "Películas y series en español latino. Catálogo por géneros, año, valoración y orden.",
-  "author": "ghosti-vc",
-  "language": "es",
-  "nsfw": false,
-  "entry": "main.js",
-  "hosts": [
-    "sololatino.net",
-    "image.tmdb.org"
-  ],
-  "capabilities": {
-    "sesion": true,
-    "registro": true,
-    "catalogo": true,
-    "busqueda": true,
-    "ficha": true,
-    "servidores": true,
-    "carrera": true,
-    "filtros": ["genero", "anio", "valoracion", "orden"]
-  }
+  "version": "1.1.0",
+  "apiVersion": 9,
+  "entry": "plugin.js",
+  "description": "Películas y series en español latino de SoloLatino.",
+  "author": "Ghosti-vc",
+  "browser": "pages",
+  "hosts": ["sololatino.net", "image.tmdb.org"],
+  "streamHosts": "any",
+  "fetchHosts": "any",
+  "capabilities": ["home", "search", "episodes", "resolve"]
 }
