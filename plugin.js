@@ -1,560 +1,452 @@
-const BASE = 'https://sololatino.net';
+const BASE = "https://sololatino.net";
+const SITIO = BASE + "/";
+const UA = "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+const HLS = "application/vnd.apple.mpegurl";
+const CF = /just a moment|cf-chl|challenge-platform|cf-turnstile/i;
+const enc = encodeURIComponent;
 
-const UA_POR_DEFECTO =
-  'Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+const log = (m) => { try { kino.log(m); } catch (e) {} };
+const get = async (k) => { try { return await kino.storage.get(k); } catch (e) { return null; } };
+const set = async (k, v) => { try { await kino.storage.set(k, v); } catch (e) {} };
+const saneado = (r) => String(r).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
+const limpiar = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
-// ---------- utilidades ----------
-
-async function ua() {
-  return (await kino.storage.get('ua')) || UA_POR_DEFECTO;
+async function cuerpo(r) {
+  try { if (r && typeof r.text === "function") return await r.text(); } catch (e) {}
+  if (r && typeof r.text === "string") return r.text;
+  if (r && typeof r.body === "string") return r.body;
+  return "";
 }
 
-async function cookies() {
-  return (await kino.storage.get('cookies')) || [];
+function absoluta(href, base) {
+  const h = String(href || "").trim();
+  if (!h) return "";
+  if (/^https?:\/\//i.test(h)) return h;
+  if (h.indexOf("//") === 0) return "https:" + h;
+  if (/^(data|javascript|mailto|blob):/i.test(h)) return "";
+  if (h.charAt(0) === "/") return (base || BASE) + h;
+  return (base || BASE) + "/" + h;
 }
 
-async function cabeceras(extra = {}) {
-  const lista = await cookies();
-  const h = {
-    'User-Agent': await ua(),
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
-    Referer: BASE + '/',
-    'Sec-Fetch-Site': 'same-origin',
-    'Sec-Fetch-Mode': 'navigate',
-    'Sec-Fetch-Dest': 'document',
-    'Upgrade-Insecure-Requests': '1',
-    ...extra
-  };
-  if (lista.length) h.Cookie = lista.map((c) => `${c.name}=${c.value}`).join('; ');
-  return h;
+function origen(u) {
+  const m = /^(https?:\/\/[^\/?#]+)/i.exec(String(u || ""));
+  return m ? m[1] : "";
 }
 
-async function pedir(url, opciones = {}) {
-  return fetch(url, {
-    redirect: 'follow',
-    ...opciones,
-    headers: { ...(await cabeceras()), ...(opciones.headers || {}) }
-  });
+function atributo(tag, n) {
+  const m = new RegExp("\\b" + n + "\\s*=\\s*[\"']([^\"']*)[\"']", "i").exec(tag);
+  return m ? m[1] : "";
 }
 
-async function html(url) {
-  const r = await pedir(url);
-  if (!r.ok) throw new Error(`HTTP ${r.status} en ${url}`);
-  return r.text();
+function metaDe(html, prop) {
+  const a = new RegExp("<meta[^>]+(?:property|name)=[\"']" + prop + "[\"'][^>]*content=[\"']([^\"']*)", "i").exec(html);
+  if (a) return a[1];
+  const b = new RegExp("<meta[^>]+content=[\"']([^\"']*)[\"'][^>]*(?:property|name)=[\"']" + prop + "[\"']", "i").exec(html);
+  return b ? b[1] : "";
 }
 
-function parse(texto) {
-  return new DOMParser().parseFromString(texto, 'text/html');
-}
+// ---------- red ----------
 
-function tokenCsrf(doc) {
-  const meta = doc.querySelector('meta[name="csrf-token"]');
-  if (meta) return meta.getAttribute('content') || '';
-  const oculto = doc.querySelector('input[name="_token"]');
-  return oculto ? oculto.value : '';
-}
-
-function limpiar(s) {
-  return (s || '').replace(/\s+/g, ' ').trim();
-}
-
-function absoluta(href) {
-  if (!href) return '';
-  if (/^https?:\/\//i.test(href)) return href;
-  return BASE + (href.startsWith('/') ? href : '/' + href);
-}
-
-function slugDe(href, tipo) {
-  const m = (href || '').match(new RegExp(`^/(?:${tipo})/([^/?#]+)`));
-  return m ? m[1] : '';
-}
-
-function poster(src) {
-  if (!src) return '';
-  return src.replace(/\/t\/p\/[^/]+\//, '/t/p/w500/');
-}
-
-async function haySesion() {
-  const lista = await cookies();
-  return lista.some((c) => c.name === 'laravel_session' && c.value);
-}
-
-async function guardarSesion(listaCookies, userAgent) {
-  await kino.storage.set('cookies', listaCookies || []);
-  if (userAgent) await kino.storage.set('ua', userAgent);
-}
-
-function hexABytes(hex) {
-  const limpio = hex.replace(/[^0-9a-f]/gi, '');
-  const out = new Uint8Array(limpio.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(limpio.substr(i * 2, 2), 16);
-  return out;
-}
-
-async function aesDescifrar(b64, claveHex) {
-  const crudo = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const iv = crudo.slice(0, 16);
-  const datos = crudo.slice(16);
-  const clave = await crypto.subtle.importKey('raw', hexABytes(claveHex), 'AES-CBC', false, ['decrypt']);
-  const claro = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, clave, datos);
-  return new TextDecoder().decode(claro);
-}
-
-// ---------- sesión ----------
-
-async function estado() {
-  return { conectado: await haySesion() };
-}
-
-async function leerValor(cap, selector) {
+async function pagina(ruta) {
+  const url = /^https?:\/\//i.test(ruta) ? ruta : BASE + ruta;
+  let status = 0, html = "";
   try {
-    return (await cap.eval(`(document.querySelector(${JSON.stringify(selector)})||{}).value || ''`)) || '';
-  } catch {
-    return '';
+    const r = await kino.fetch(url, {
+      headers: {
+        "User-Agent": UA,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-419,es;q=0.9",
+        Referer: SITIO,
+      },
+    });
+    status = r.status;
+    html = await cuerpo(r);
+  } catch (e) {
+    log("fetch fallo " + ((e && e.code) || e));
   }
-}
+  if (status === 404) throw kino.error("not_found", "404 " + ruta);
+  if (status === 200 && html && !CF.test(html.slice(0, 4000))) return html;
 
-async function capturar(ruta, titulo) {
-  const cap = await kino.browser.capture({
-    url: BASE + ruta,
-    waitFor: 'input[name="cf-turnstile-response"]',
-    timeout: 240000,
-    titulo
-  });
-
-  let token = '';
-  for (let i = 0; i < 30; i++) {
-    token = await leerValor(cap, 'input[name="cf-turnstile-response"]');
-    if (token && token.length > 20) break;
-    await new Promise((r) => setTimeout(r, 1000));
+  // Cloudflare o red caída: se intenta con la página oculta de Kino (no resuelve captchas).
+  try {
+    const pg = await kino.browser.page(url, { timeoutMs: 18000 });
+    const h = String((pg && pg.html) || "");
+    if (h && !CF.test(h.slice(0, 4000))) return h;
+    log("pagina bloqueada " + ruta);
+  } catch (e) {
+    log("page fallo " + ((e && e.code) || e));
   }
-
-  const lista = await cap.cookies();
-  await guardarSesion(lista, await cap.userAgent());
-  return token;
-}
-
-async function registrar({ usuario, email, password, confirmacion }) {
-  if (!usuario || !email || !password) throw new Error('Faltan datos de registro');
-  if (password.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres');
-  if (confirmacion !== undefined && confirmacion !== password) throw new Error('Las contraseñas no coinciden');
-
-  const token = await capturar('/registrarse', 'Resuelve el captcha para registrarte');
-  if (!token) kino.log.warn('Sin token de Turnstile, se intentará enviar igualmente');
-
-  const doc = parse(await (await pedir(BASE + '/registrarse')).text());
-  const csrf = tokenCsrf(doc);
-  if (!csrf) throw new Error('No se pudo obtener el token CSRF');
-
-  const cuerpo = new URLSearchParams({
-    _token: csrf,
-    username: usuario,
-    email,
-    password,
-    password_confirmation: confirmacion ?? password,
-    website: '',
-    'cf-turnstile-response': token
+  throw kino.error("unavailable", "sin respuesta " + status, {
+    userMessage: "SoloLatino no responde ahora mismo; vuelve a intentarlo en un momento.",
   });
-
-  const r = await pedir(BASE + '/registrarse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: cuerpo.toString()
-  });
-
-  const salida = parse(await r.text());
-  if (salida.querySelector('input[name="password_confirmation"]')) {
-    const errores = [...salida.querySelectorAll('.invalid-feedback, .alert-danger li')]
-      .map((n) => limpiar(n.textContent))
-      .filter(Boolean);
-    throw new Error(errores[0] || 'No se pudo completar el registro');
-  }
-
-  return { conectado: true };
-}
-
-async function iniciar({ email, password }) {
-  if (!email || !password) throw new Error('Faltan credenciales');
-
-  const token = await capturar('/iniciar-sesion', 'Resuelve el captcha para entrar');
-
-  const doc = parse(await (await pedir(BASE + '/iniciar-sesion')).text());
-  const csrf = tokenCsrf(doc);
-  if (!csrf) throw new Error('No se pudo obtener el token CSRF');
-
-  const cuerpo = new URLSearchParams({
-    _token: csrf,
-    email,
-    password,
-    remember: 'on',
-    'cf-turnstile-response': token
-  });
-
-  const r = await pedir(BASE + '/iniciar-sesion', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: cuerpo.toString()
-  });
-
-  const salida = parse(await r.text());
-  if (salida.querySelector('input[name="password"]')) {
-    const errores = [...salida.querySelectorAll('.invalid-feedback, .alert-danger li')]
-      .map((n) => limpiar(n.textContent))
-      .filter(Boolean);
-    throw new Error(errores[0] || 'Credenciales incorrectas');
-  }
-
-  return { conectado: true };
-}
-
-async function salir() {
-  await kino.storage.set('cookies', []);
-  await kino.storage.set('ua', '');
-  return { conectado: false };
 }
 
 // ---------- catálogo ----------
 
-const GENEROS = ['accion', 'aventura', 'animacion', 'belica', 'ciencia-ficcion', 'comedia',
-  'crimen', 'documental', 'drama', 'familia', 'fantasia', 'misterio', 'romance',
-  'suspense', 'terror', 'western'];
-
-const ORDEN = ['recientes', 'populares', 'valoradas', 'az'];
-
-function tarjeta(a) {
-  let caja = a;
-  for (let i = 0; i < 4 && caja; i++) {
-    if (caja.querySelector && caja.querySelector('img')) break;
-    caja = caja.parentElement;
+function imagenDe(frag) {
+  const re = /<img\b[^>]*>/gi;
+  let m;
+  while ((m = re.exec(frag))) {
+    const t = m[0];
+    const src = atributo(t, "data-src") || atributo(t, "data-lazy-src") || atributo(t, "src");
+    if (src && !/^data:/i.test(src)) return { src, alt: atributo(t, "alt") };
   }
-  const img = (caja && caja.querySelector('img')) || a.querySelector('img');
-  const href = a.getAttribute('href') || '';
-  const tipo = href.startsWith('/serie/') ? 'serie' : 'pelicula';
-  const slug = slugDe(href, tipo);
-  if (!slug) return null;
-
-  let titulo = limpiar(a.getAttribute('title')) || limpiar(img && img.getAttribute('alt'));
-  if (!titulo && caja) {
-    const t = caja.querySelector('.title, .titulo, h2, h3');
-    titulo = t ? limpiar(t.textContent) : '';
-  }
-  if (!titulo) titulo = slug.replace(/-/g, ' ');
-
-  return {
-    id: `${tipo}:${slug}`,
-    slug,
-    tipo,
-    titulo,
-    poster: poster(img && (img.getAttribute('data-src') || img.getAttribute('src'))),
-    url: absoluta(href)
-  };
+  return null;
 }
 
-function extraer(doc) {
+const poster = (s) => {
+  const u = absoluta(s);
+  return u ? u.replace(/\/t\/p\/[^\/]+\//, "/t/p/w500/") : undefined;
+};
+
+function tarjetas(html) {
   const vistos = new Set();
   const out = [];
-  for (const a of doc.querySelectorAll('a[href^="/pelicula/"], a[href^="/serie/"]')) {
-    const t = tarjeta(a);
-    if (!t || vistos.has(t.id)) continue;
-    vistos.add(t.id);
-    out.push(t);
+  let anclas = [];
+  try { anclas = kino.html.select(html, 'a[href^="/pelicula/"], a[href^="/serie/"]'); }
+  catch (e) { log("select fallo " + ((e && e.message) || e)); return out; }
+
+  for (const a of anclas) {
+    const href = String((a.attrs && a.attrs.href) || "");
+    const m = /^\/(pelicula|serie)\/([^\/?#]+)\/?$/.exec(href);
+    if (!m) continue;
+    const tipo = m[1], slug = m[2];
+    const id = tipo + ":" + slug;
+    if (vistos.has(id)) continue;
+
+    let img = imagenDe(a.html || "");
+    if (!img) {
+      const i = html.indexOf(href);
+      if (i >= 0) img = imagenDe(html.slice(Math.max(0, i - 700), i + 900));
+    }
+    let titulo = limpiar(a.attrs && a.attrs.title) || limpiar(img && img.alt);
+    if (!titulo) {
+      const t = limpiar(String(a.text || "").replace(/\d{4}.*$/, ""));
+      titulo = t.length > 1 && t.length < 120 ? t : slug.replace(/-/g, " ");
+    }
+    vistos.add(id);
+    const serie = tipo === "serie";
+    const ref = (serie ? "s|" : "p|") + slug;
+    out.push({
+      id: saneado(ref),
+      ref,
+      title: titulo,
+      kind: serie ? "series" : "movie",
+      poster: poster(img && img.src),
+    });
   }
   return out;
 }
 
-function totalPaginas(doc) {
-  let max = 1;
-  for (const a of doc.querySelectorAll('a[href*="page="]')) {
-    const m = (a.getAttribute('href') || '').match(/page=(\d+)/);
-    if (m) max = Math.max(max, parseInt(m[1], 10));
+export async function home() {
+  const fuentes = [
+    ["/", "Recién agregado", null],
+    ["/peliculas", "Películas", "peliculas"],
+    ["/series", "Series", "series"],
+  ];
+  const filas = [];
+  for (let i = 0; i < fuentes.length; i++) {
+    const f = fuentes[i];
+    try {
+      const its = tarjetas(await pagina(f[0])).slice(0, 40);
+      log("fila " + f[1] + " n=" + its.length);
+      if (its.length) {
+        const genre = f[2] || (its[0].kind === "series" ? "series" : "peliculas");
+        filas.push({ id: "r" + i, title: f[1], genre, items: its });
+      }
+    } catch (e) {
+      log("fila fallo " + f[1] + " " + ((e && e.code) || e));
+    }
   }
-  return max;
+  if (!filas.length) throw kino.error("unavailable", "home vacio", {
+    userMessage: "El catálogo no respondió; vuelve a intentarlo en un minuto.",
+  });
+  return filas;
 }
 
-async function listado(ruta, pagina) {
-  const url = `${BASE}${ruta}${ruta.includes('?') ? '&' : '?'}page=${pagina}`;
-  const doc = parse(await html(url));
-  const items = extraer(doc);
-  return { items, pagina, hayMas: pagina < totalPaginas(doc) && items.length > 0 };
+export async function search(query) {
+  const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
+  if (!q) return [];
+  const its = tarjetas(await pagina("/buscar?q=" + enc(q))).slice(0, 100);
+  log("buscar q=" + q + " n=" + its.length);
+  return its;
 }
 
-function filtros() {
+// ---------- series ----------
+
+function trocear(ref) {
+  const p = String(ref).split("|");
+  return { tipo: p[0], slug: p[1], temp: p[2], ep: p[3] };
+}
+
+function episodiosDe(html, slug, t) {
+  const nums = new Set();
+  const re = new RegExp("/serie/" + slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/temporada-" + t + "/episodio-(\\d+)", "g");
+  let m;
+  while ((m = re.exec(html))) nums.add(parseInt(m[1], 10));
+  return [...nums].sort((a, b) => a - b);
+}
+
+export async function episodes(ref) {
+  const p = trocear(ref);
+  if (!p.slug) throw kino.error("not_found", "ref sin slug");
+  const html = await pagina("/serie/" + p.slug);
+
+  const temps = new Set();
+  const re = /\/temporada-(\d+)/g;
+  let m;
+  while ((m = re.exec(html))) temps.add(parseInt(m[1], 10));
+  if (!temps.size) temps.add(1);
+  const lista = [...temps].sort((a, b) => a - b);
+  let t = Number(p.temp) || lista[0];
+  if (lista.indexOf(t) < 0) t = lista[0];
+
+  let nums = episodiosDe(html, p.slug, t);
+  if (!nums.length) nums = episodiosDe(await pagina("/serie/" + p.slug + "/temporada-" + t), p.slug, t);
+  log("eps t=" + t + " n=" + nums.length + " temps=" + lista.join(","));
+
+  const titulo = limpiar((/<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html) || [])[1] || "").replace(/<[^>]+>/g, "") ||
+    limpiar(metaDe(html, "og:title")).replace(/\s*-\s*SoloLatino.*$/i, "");
   return {
-    generos: GENEROS.map((g) => ({ id: g, nombre: g.replace(/-/g, ' ') })),
-    anios: Array.from({ length: 40 }, (_, i) => String(new Date().getFullYear() - i)),
-    orden: ORDEN
-  };
-}
-
-async function inicio() {
-  const doc = parse(await html(BASE + '/'));
-  return { secciones: [{ id: 'recientes', nombre: 'Recién agregado', items: extraer(doc).slice(0, 40) }] };
-}
-
-async function peliculas(pagina = 1, filtro = {}) {
-  let ruta = filtro.genero ? `/genero/${filtro.genero}` : '/peliculas';
-  const extra = [];
-  if (filtro.anio) extra.push(`anio=${encodeURIComponent(filtro.anio)}`);
-  if (filtro.valoracion) extra.push(`valoracion=${encodeURIComponent(filtro.valoracion)}`);
-  if (filtro.orden) extra.push(`orden=${encodeURIComponent(filtro.orden)}`);
-  if (extra.length) ruta += '?' + extra.join('&');
-  return listado(ruta, pagina);
-}
-
-async function series(pagina = 1, filtro = {}) {
-  const extra = [];
-  if (filtro.genero) extra.push(`genero=${encodeURIComponent(filtro.genero)}`);
-  if (filtro.anio) extra.push(`anio=${encodeURIComponent(filtro.anio)}`);
-  if (filtro.orden) extra.push(`orden=${encodeURIComponent(filtro.orden)}`);
-  const res = await listado(extra.length ? '/series?' + extra.join('&') : '/series', pagina);
-  res.items = res.items.filter((i) => i.tipo === 'serie');
-  return res;
-}
-
-async function genero(slug, pagina = 1) {
-  return listado(`/genero/${slug}`, pagina);
-}
-
-async function buscar(consulta, pagina = 1) {
-  const doc = parse(await html(`${BASE}/buscar?q=${encodeURIComponent(consulta)}&page=${pagina}`));
-  const items = extraer(doc);
-  return { items, pagina, hayMas: items.length > 0 && pagina < totalPaginas(doc) };
-}
-
-// ---------- ficha ----------
-
-function meta(doc, prop) {
-  const n = doc.querySelector(`meta[property="${prop}"], meta[name="${prop}"]`);
-  return n ? n.getAttribute('content') || '' : '';
-}
-
-async function obtenerFicha(url) {
-  const doc = parse(await html(url));
-
-  const tipo = url.includes('/serie/') ? 'serie' : 'pelicula';
-  const slug = slugDe(new URL(url).pathname, tipo);
-
-  const ficha = {
-    id: `${tipo}:${slug}`,
-    slug,
-    tipo,
-    titulo:
-      limpiar(doc.querySelector('h1')?.textContent) ||
-      limpiar(meta(doc, 'og:title')).replace(/\s*-\s*SoloLatino.*$/i, ''),
-    sinopsis:
-      limpiar(doc.querySelector('.synopsis, .sinopsis, [class*="overview"], .description')?.textContent) ||
-      limpiar(meta(doc, 'og:description')),
-    poster: poster(meta(doc, 'og:image') || doc.querySelector('img')?.getAttribute('src')),
-    anio: limpiar(doc.body.textContent).match(/\b(19|20)\d{2}\b/)?.[0] || '',
-    generos: [...doc.querySelectorAll('a[href^="/genero/"]')].map((a) => ({
-      id: slugDe(a.getAttribute('href'), 'genero'),
-      nombre: limpiar(a.textContent)
+    series: {
+      title: titulo || p.slug.replace(/-/g, " "),
+      overview: limpiar(metaDe(html, "og:description")) || undefined,
+      poster: poster(metaDe(html, "og:image")),
+    },
+    episodes: nums.map((n) => ({
+      id: saneado("e|" + p.slug + "|" + t + "|" + n),
+      ref: "e|" + p.slug + "|" + t + "|" + n,
+      season: t,
+      number: n,
+      title: "Episodio " + n,
     })),
-    valoracion:
-      limpiar(doc.querySelector('[class*="rating"], .puntuacion, .score')?.textContent).match(/\d+(\.\d+)?/)?.[0] || '',
-    url
+    seasons: lista.map((n) => ({
+      id: "s" + n,
+      ref: "s|" + p.slug + "|" + n,
+      title: "Temporada " + n,
+      number: n,
+      current: n === t,
+    })),
   };
-
-  if (tipo === 'serie') {
-    ficha.temporadas = [];
-    const mapa = new Map();
-    for (const a of doc.querySelectorAll('a[href*="/temporada-"]')) {
-      const href = a.getAttribute('href') || '';
-      const m = href.match(/\/temporada-(\d+)/);
-      if (!m) continue;
-      const n = parseInt(m[1], 10);
-      if (!mapa.has(n)) mapa.set(n, new Set());
-      const ep = href.match(/episodio-(\d+)/);
-      if (ep) mapa.get(n).add(parseInt(ep[1], 10));
-    }
-    for (const [n, eps] of [...mapa.entries()].sort((a, b) => a[0] - b[0])) {
-      ficha.temporadas.push({
-        numero: n,
-        nombre: `Temporada ${n}`,
-        episodios: [...eps].sort((a, b) => a - b).map((e) => ({
-          numero: e,
-          nombre: `Episodio ${e}`,
-          url: `${BASE}/serie/${slug}/temporada-${n}/episodio-${e}`
-        }))
-      });
-    }
-
-    if (!ficha.temporadas.length) {
-      const docT = parse(await html(`${BASE}/serie/${slug}/temporada-1`));
-      const eps = [...docT.querySelectorAll('a[href*="/episodio-"]')]
-        .map((a) => (a.getAttribute('href') || '').match(/episodio-(\d+)/)?.[1])
-        .filter(Boolean)
-        .map(Number);
-      ficha.temporadas.push({
-        numero: 1,
-        nombre: 'Temporada 1',
-        episodios: [...new Set(eps)].sort((a, b) => a - b).map((e) => ({
-          numero: e,
-          nombre: `Episodio ${e}`,
-          url: `${BASE}/serie/${slug}/temporada-1/episodio-${e}`
-        }))
-      });
-    }
-  }
-
-  return ficha;
-}
-
-async function relacionados(url) {
-  const doc = parse(await html(url));
-  const vistos = new Set();
-  return [...doc.querySelectorAll('a[href^="/pelicula/"], a[href^="/serie/"]')]
-    .map((a) => {
-      const href = a.getAttribute('href') || '';
-      const tipo = href.startsWith('/serie/') ? 'serie' : 'pelicula';
-      const slug = slugDe(href, tipo);
-      if (!slug) return null;
-      const id = `${tipo}:${slug}`;
-      if (vistos.has(id)) return null;
-      vistos.add(id);
-      const img = a.querySelector('img');
-      return {
-        id,
-        slug,
-        tipo,
-        titulo: limpiar(a.getAttribute('title') || img?.getAttribute('alt') || slug.replace(/-/g, ' ')),
-        poster: poster(img?.getAttribute('data-src') || img?.getAttribute('src')),
-        url: absoluta(href)
-      };
-    })
-    .filter(Boolean)
-    .slice(0, 20);
 }
 
 // ---------- servidores ----------
 
-const CLAVES = {
-  byse: '6d5a56e5a3c1f0b7c2e9d4a8f3b1c6e7d2a9f4b8c3e1d6a7f2b9c4e8d3a1f6b7',
-  vimeus: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
-};
+const FUERA = /youtube\.com|youtu\.be|googletagmanager|google-analytics|doubleclick|facebook\.com|twitter\.com|disqus|histats|gstatic/i;
 
-function nombreDesde(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return 'servidor';
-  }
-}
-
-function recoger(doc) {
+function servidores(html) {
   const out = [];
-  const push = (url, etiqueta) => {
-    const u = absoluta(url);
-    if (!u || !/^https?:/i.test(u)) return;
-    out.push({ nombre: etiqueta || nombreDesde(u), url: u, embed: true });
-  };
-
-  for (const f of doc.querySelectorAll('iframe[src], iframe[data-src]')) {
-    push(f.getAttribute('src') || f.getAttribute('data-src'), limpiar(f.getAttribute('title')));
-  }
-  for (const n of doc.querySelectorAll('[data-url], [data-src], [data-video]')) {
-    const u = n.getAttribute('data-url') || n.getAttribute('data-src') || n.getAttribute('data-video');
-    if (u && /^https?:/i.test(u)) push(u, limpiar(n.textContent));
-  }
-  return out;
-}
-
-async function descifrarBlobs(doc) {
-  const out = [];
-  const texto = doc.documentElement.outerHTML;
-  const patron = /(byse|vimeus)\s*[:=]\s*["']([A-Za-z0-9+/=]{40,})["']/gi;
-  let m;
-  while ((m = patron.exec(texto))) {
-    const esquema = m[1].toLowerCase();
-    const clave = CLAVES[esquema];
-    if (!clave) continue;
-    try {
-      const claro = await aesDescifrar(m[2], clave);
-      for (const u of claro.match(/https?:\/\/[^\s"'<>]+/g) || []) {
-        out.push({ nombre: esquema.toUpperCase(), url: u, embed: true });
-      }
-    } catch (e) {
-      kino.log.warn(`No se pudo descifrar ${esquema}: ${e.message}`);
-    }
-  }
-  return out;
-}
-
-async function obtenerServidores(url) {
-  const doc = parse(await html(url));
-
-  let lista = recoger(doc).concat(await descifrarBlobs(doc));
-
   const vistos = new Set();
-  lista = lista.filter((s) => {
-    if (vistos.has(s.url)) return false;
-    vistos.add(s.url);
-    return true;
-  });
-
-  if (!lista.length) {
-    try {
-      const docAjax = parse(await html(absoluta(`${url.replace(/\/$/, '')}/servidores`)));
-      lista = recoger(docAjax).concat(await descifrarBlobs(docAjax));
-    } catch {
-      /* sin servidores */
-    }
+  const agrega = (url, nombre) => {
+    const u = absoluta(url);
+    if (!u || !/^https?:/i.test(u) || FUERA.test(u) || vistos.has(u)) return;
+    vistos.add(u);
+    out.push({ url: u, nombre: limpiar(nombre) || origen(u).replace(/^https?:\/\/(www\.)?/, "") });
+  };
+  try {
+    kino.html.select(html, "iframe[src], iframe[data-src]").forEach((f) =>
+      agrega(f.attrs["data-src"] || f.attrs.src, f.attrs.title));
+    kino.html.select(html, "[data-url], [data-video], li[data-src], button[data-src]").forEach((n) =>
+      agrega(n.attrs["data-url"] || n.attrs["data-video"] || n.attrs["data-src"], n.text));
+  } catch (e) {
+    log("select servidores fallo " + ((e && e.message) || e));
   }
+  return out;
+}
 
+async function listaDeServidores(url) {
+  let lista = servidores(await pagina(url));
+  if (!lista.length) {
+    try { lista = servidores(await pagina(url.replace(/\/$/, "") + "/servidores")); } catch (e) {}
+  }
   return lista;
 }
 
-// ---------- carrera ----------
+const HDR_FUERA = /^(host|content-length|connection|accept-encoding|range|content-type|access-control-|sec-|upgrade-insecure|origin-agent|x-requested)/i;
+const HORAS = 12 * 3600 * 1000;
 
-async function carrera(servidores) {
-  if (!servidores || !servidores.length) return [];
-
-  const pruebas = servidores.map(async (s) => {
-    const inicioMs = Date.now();
-    try {
-      const control = new AbortController();
-      const t = setTimeout(() => control.abort(), 12000);
-      const r = await fetch(s.url, {
-        headers: await cabeceras({ Referer: BASE + '/' }),
-        signal: control.signal
-      });
-      clearTimeout(t);
-      if (!r.ok) throw new Error(String(r.status));
-      return { ...s, ms: Date.now() - inicioMs, ok: true };
-    } catch (e) {
-      return { ...s, ms: Infinity, ok: false, error: e.message };
-    }
-  });
-
-  return (await Promise.all(pruebas)).sort((a, b) => a.ms - b.ms);
+async function fallos() {
+  try {
+    const o = JSON.parse((await get("hostsmal")) || "{}");
+    const out = {};
+    Object.keys(o).forEach((h) => {
+      const v = (o[h] || []).filter((t) => Date.now() - t < HORAS);
+      if (v.length) out[h] = v;
+    });
+    return out;
+  } catch (e) { return {}; }
 }
 
-async function preResolver(servidor) {
-  if (!servidor) throw new Error('Servidor vacío');
+async function anotarFallo(host) {
+  const o = await fallos();
+  o[host] = (o[host] || []).concat(Date.now()).slice(-5);
+  await set("hostsmal", JSON.stringify(o));
+}
+
+function juntar(base, rel) {
+  if (/^https?:/i.test(rel)) return rel;
+  const o = origen(base);
+  if (rel.charAt(0) === "/") return o + rel;
+  const q = String(base).split("?")[0];
+  return q.slice(0, q.lastIndexOf("/") + 1) + rel;
+}
+
+function consulta(u) {
+  const t = String(u);
+  const i = t.indexOf("?");
+  return i < 0 ? "" : t.slice(i);
+}
+
+function cabecerasDe(media, embed) {
+  const out = {};
+  const src = (media && media.headers) || {};
+  for (const k in src) if (!HDR_FUERA.test(k)) out[k] = src[k];
+  const bajo = Object.keys(out).map((k) => k.toLowerCase());
+  if (bajo.indexOf("referer") < 0) out["Referer"] = embed;
+  if (bajo.indexOf("origin") < 0) out["Origin"] = origen(embed);
+  if (bajo.indexOf("accept") < 0) out["Accept"] = "*/*";
+  if (bajo.indexOf("user-agent") < 0) out["User-Agent"] = UA;
+  return out;
+}
+
+function galletas(pg) {
+  const c = (pg && pg.cookies) || null;
+  if (!c) return "";
+  return Object.keys(c).map((k) => k + "=" + c[k]).join("; ");
+}
+
+async function mirar(url, headers) {
+  const completo = /\.m3u8|master\.txt/i.test(url);
   try {
-    const cap = await kino.browser.capture({
-      url: servidor.url,
-      timeout: 45000,
-      titulo: 'Preparando reproducción'
-    });
-    return { ...servidor, url: (await cap.url?.()) || servidor.url };
+    const h = completo ? headers : Object.assign({}, headers, { Range: "bytes=0-2047" });
+    const r = await kino.fetch(url, { headers: h });
+    const st = (r && r.status) || 0;
+    const txt = completo && st >= 200 && st < 400 ? await cuerpo(r) : "";
+    log("prueba " + origen(url).replace(/^https?:\/\//, "") + "=" + st);
+    return { ok: st >= 200 && st < 400, txt };
   } catch (e) {
-    kino.log.warn(`Pre-resolución fallida en ${servidor.nombre}: ${e.message}`);
-    return servidor;
+    log("prueba fallo " + ((e && e.code) || e));
+    return { ok: true, txt: "" };
   }
 }
 
-// ---------- registro ----------
+function mejorVariante(txt, base) {
+  const lineas = txt.split("\n");
+  const q = consulta(base);
+  let mejor = null, mejorBw = -1;
+  for (let i = 0; i < lineas.length; i++) {
+    if (lineas[i].indexOf("#EXT-X-STREAM-INF") !== 0) continue;
+    const m = /BANDWIDTH=(\d+)/.exec(lineas[i]);
+    const bw = m ? parseInt(m[1], 10) : 0;
+    let j = i + 1;
+    while (j < lineas.length && (!lineas[j].trim() || lineas[j].charAt(0) === "#")) j++;
+    if (j >= lineas.length || bw <= mejorBw) continue;
+    let hija = juntar(base, lineas[j].trim());
+    if (q && hija.indexOf("?") < 0) hija += q;
+    mejor = hija;
+    mejorBw = bw;
+  }
+  return mejor;
+}
 
-kino.registrarProveedor({
-  id: 'sololatino',
-  nombre: 'SoloLatino',
-  idioma: 'es',
-  sesion: { estado, registrar, iniciar, salir },
-  catalogo: { inicio, peliculas, series, genero, buscar, filtros },
-  ficha: { obtener: obtenerFicha, relacionados },
-  servidores: { obtener: obtenerServidores },
-  carrera: { carrera, preResolver }
-});
+async function capturar(u) {
+  const opciones = {
+    timeoutMs: 14000,
+    headers: { Referer: SITIO },
+    match: "\\.m3u8|master\\.txt|videoplayback|/hls/",
+    returnCookiesOnTimeout: true,
+  };
+  if (kino.browser.captureAll === true) {
+    opciones.captureAll = true;
+    opciones.alsoMatch = ["\\.m3u8", "\\.key", "/subs/"];
+  }
+  const pg = await kino.browser.capture(u, opciones);
+  const media = (pg.media && pg.media[0]) ||
+    (pg.requests && pg.requests.filter((r) => /\.m3u8|master\.txt|videoplayback|\/hls\//i.test(r.url))[0]) ||
+    (pg.requests && pg.requests[0]);
+  return { pg, media };
+}
+
+function armar(url, headers, srv, pg) {
+  const stream = { url, headers, label: srv };
+  if (/\.m3u8(\?|$)/i.test(url)) stream.mime = HLS;
+  const subs = ((pg && pg.subtitles) || []).slice(0, 6).map((s) => ({
+    lang: s.lang || "es",
+    url: s.url,
+    format: /\.vtt(\?|$)/i.test(s.url) ? "vtt" : "srt",
+  }));
+  if (subs.length) stream.subtitles = subs;
+  return stream;
+}
+
+export async function resolve(ref) {
+  const p = trocear(ref);
+  if (!p.slug) throw kino.error("not_found", "ref sin slug");
+  const url = p.tipo === "e"
+    ? "/serie/" + p.slug + "/temporada-" + p.temp + "/episodio-" + p.ep
+    : "/pelicula/" + p.slug;
+
+  const lista = await listaDeServidores(url);
+  log("srv=" + lista.length);
+  if (!lista.length) throw kino.error("unavailable", "sin servidores", {
+    userMessage: "Este título no tiene servidores disponibles ahora mismo.",
+  });
+
+  for (let i = 0; i < lista.length; i++) {
+    if (/\.(m3u8|mp4)(\?|$)/i.test(lista[i].url)) {
+      log("directo " + lista[i].nombre);
+      return armar(lista[i].url, { "User-Agent": UA, Referer: SITIO }, lista[i].nombre, null);
+    }
+  }
+
+  const malos = await fallos();
+  const hostDe = (x) => origen(x.url).replace(/^https?:\/\//, "");
+  const orden = lista.map((x, i) => i)
+    .sort((a, b) => (malos[hostDe(lista[a])] || []).length - (malos[hostDe(lista[b])] || []).length || a - b)
+    .slice(0, 6);
+  log("orden " + orden.map((i) => hostDe(lista[i])).join(" > "));
+
+  const t0 = Date.now();
+  let ultimo = null, respaldo = null;
+  for (const i of orden) {
+    if (Date.now() - t0 > 40000) break;
+    const s = lista[i];
+    const host = hostDe(s);
+    try {
+      log("captura " + s.nombre + " " + host);
+      const { pg, media } = await capturar(s.url);
+      if (!media || !media.url) { log("sin media"); await anotarFallo(host); continue; }
+
+      const headers = cabecerasDe(media, s.url);
+      const ck = galletas(pg);
+      if (ck) headers["Cookie"] = ck;
+      if (pg && pg.userAgent) headers["User-Agent"] = pg.userAgent;
+      log("media " + origen(media.url).replace(/^https?:\/\//, "") + " hdr=" + Object.keys(headers).join(","));
+
+      let u = media.url;
+      if (!respaldo) respaldo = armar(u, headers, s.nombre, pg);
+      if (/\.mp4(\?|$)/i.test(u)) return armar(u, headers, s.nombre, pg);
+
+      const m1 = await mirar(u, headers);
+      if (!m1.ok) { log("servidor descartado " + s.nombre); await anotarFallo(host); continue; }
+      if (m1.txt.indexOf("#EXT-X-STREAM-INF") >= 0) {
+        const v = mejorVariante(m1.txt, u);
+        if (v) {
+          const m2 = await mirar(v, headers);
+          if (!m2.ok) { log("variante bloqueada, sigo"); await anotarFallo(host); continue; }
+          if (consulta(u)) u = v;
+        }
+      }
+      return armar(u, headers, s.nombre, pg);
+    } catch (e) {
+      ultimo = e;
+      log("captura fallo " + ((e && e.code) || e));
+      if (e && e.code === "busy") break;
+      await anotarFallo(host);
+    }
+  }
+  if (respaldo) return respaldo;
+  throw kino.error("unavailable", (ultimo && ultimo.code) || "sin enlace", {
+    userMessage: "Los servidores de este título no dieron enlace; prueba otro momento.",
+  });
+}
