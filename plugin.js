@@ -6,6 +6,22 @@ const CF = /just a moment|cf-chl|challenge-platform|cf-turnstile/i;
 const LOGIN = /<input[^>]+name=["']password["']/i;
 const enc = encodeURIComponent;
 
+// Arranque fijo: sirve para entrar a resolve cuando Cloudflare tapa el catálogo.
+const ARRANQUE = [
+  ["p", "perfectos-mentirosos", "Perfectos mentirosos"],
+  ["p", "puedes-verlo-todo", "Puedes verlo todo"],
+  ["p", "pecados", "Pecados"],
+  ["p", "aniquilacion-2026", "Aniquilación"],
+  ["p", "la-otra-madre", "Madre siniestra"],
+  ["p", "heartland", "Heartland"],
+  ["s", "fool-night", "Fool night"],
+  ["s", "asi-aprenderas", "Así aprenderás"],
+  ["s", "gordon", "Gordon"],
+  ["s", "muertos-de-amor", "Muertos de amor"],
+  ["s", "el-otro-padre", "My Daughter's Father"],
+  ["s", "presidente-curtis", "El Presidente Curtis"],
+];
+
 const log = (m) => { try { kino.log(m); } catch (e) {} };
 const get = async (k) => { try { return await kino.storage.get(k); } catch (e) { return null; } };
 const set = async (k, v) => { try { await kino.storage.set(k, v); } catch (e) {} };
@@ -95,7 +111,6 @@ async function guardarPg(pg) {
 
 let sembrando = null;
 
-// En home solo hay page(): se le da casi todo el presupuesto de 20 s.
 async function sembrar(forzar) {
   const ya = await galletasSitio();
   const ultimo = Number((await get("sembrado")) || 0);
@@ -127,7 +142,7 @@ async function sembrar(forzar) {
   return sembrando;
 }
 
-// capture solo está permitido en resolve: se usa ahí para forzar la sesión.
+// capture solo está permitido en resolve: es la vía que sí pasa el reto.
 async function sembrarResolve(url) {
   try {
     const pg = await kino.browser.capture(url, {
@@ -237,6 +252,20 @@ function tarjetas(html) {
   return out;
 }
 
+function filaArranque() {
+  return {
+    id: "arranque",
+    title: "Toca uno para activar la sesión",
+    genre: "peliculas",
+    items: ARRANQUE.map(([t, slug, titulo]) => ({
+      id: saneado(t + "|" + slug),
+      ref: t + "|" + slug,
+      title: titulo,
+      kind: t === "s" ? "series" : "movie",
+    })),
+  };
+}
+
 export async function home() {
   const t0 = Date.now();
   const ck = await sembrar(false);
@@ -276,18 +305,28 @@ export async function home() {
     }
   }
 
-  if (!filas.length) throw kino.error("unavailable", "home vacio", {
-    userMessage: "Deja que la ventana termine de cargar y vuelve a entrar al plugin.",
-  });
+  // Nunca dejar la portada vacía: sin catálogo se ofrece el arranque fijo.
+  if (!filas.length) filas.push(filaArranque());
   return filas;
 }
 
 export async function search(query) {
   const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
   if (!q) return [];
-  const its = tarjetas(await pagina("/buscar?q=" + enc(q))).slice(0, 100);
-  log("buscar q=" + q + " n=" + its.length);
-  return its;
+  try {
+    const its = tarjetas(await pagina("/buscar?q=" + enc(q))).slice(0, 100);
+    log("buscar q=" + q + " n=" + its.length);
+    if (its.length) return its;
+  } catch (e) {
+    log("buscar fallo " + ((e && e.code) || e));
+  }
+  const ql = q.toLowerCase();
+  return ARRANQUE.filter(([, , t]) => t.toLowerCase().indexOf(ql) >= 0).map(([t, slug, titulo]) => ({
+    id: saneado(t + "|" + slug),
+    ref: t + "|" + slug,
+    title: titulo,
+    kind: t === "s" ? "series" : "movie",
+  }));
 }
 
 // ---------- series ----------
@@ -499,13 +538,13 @@ export async function resolve(ref) {
   if (!p.slug) throw kino.error("not_found", "ref sin slug");
   const url = p.tipo === "e"
     ? "/serie/" + p.slug + "/temporada-" + p.temp + "/episodio-" + p.ep
-    : "/pelicula/" + p.slug;
+    : p.tipo === "s"
+      ? "/serie/" + p.slug
+      : "/pelicula/" + p.slug;
 
   let ck = await galletasSitio();
   let lista = [];
 
-  // Sin sesión: capture de la propia ficha (aquí sí está permitido) y se
-  // aprovecha el HTML para sacar los servidores sin otra petición.
   if (!ck) {
     const s = await sembrarResolve(url);
     if (s.cookie) ck = s.cookie;
