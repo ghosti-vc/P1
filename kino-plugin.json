@@ -1,14 +1,25 @@
 {
-  "id": "epic-canales",
-  "name": "Epic+ En vivo",
-  "version": "1.0.4",
-  "apiVersion": 6,
-  "entry": "plugin.js",
-  "description": "Canales de televisión en vivo de Epic+.",
-  "author": "Ghosti-vc",
-  "browser": "pages",
-  "hosts": ["playlatam.site", "api.entrada-sur.workers.dev"],
-  "streamHosts": "any",
-  "liveStreamHosts": "any",
-  "capabilities": ["home", "resolve", "channels"]
+  "apiVersion": 9,
+  "id": "sololatino",
+  "name": "SoloLatino",
+  "version": "1.0.0",
+  "description": "Películas y series en español latino. Catálogo por géneros, año, valoración y orden.",
+  "author": "ghosti-vc",
+  "language": "es",
+  "nsfw": false,
+  "entrada": "main.js",
+  "fetchHosts": [
+    "sololatino.net",
+    "image.tmdb.org"
+  ],
+  "capabilities": {
+    "sesion": true,
+    "registro": true,
+    "catalogo": true,
+    "busqueda": true,
+    "ficha": true,
+    "servidores": true,
+    "carrera": true,
+    "filtros": ["genero", "anio", "valoracion", "orden"]
+  }
 }
