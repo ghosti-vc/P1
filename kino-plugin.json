@@ -4,7 +4,7 @@
   "color": "#C9A7E8",
   "description": "K-dramas en español latino, en emisión, K-Dramas, películas.",
   "author": "Ghosti-vc",
-  "version": "1.6.50",
+  "version": "1.6.51",
   "apiVersion": 9,
   "entry": "plugin.js",
   "capabilities": ["home", "browse", "search", "episodes", "resolve"],
