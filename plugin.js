@@ -204,31 +204,10 @@ export async function episodes(ref) {
   };
 }
 
-const VIX_NAV = {
-  "User-Agent": VIX_UA,
+const VIX = {
   Referer: "https://vixsrc.to/",
-  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-  "Accept-Language": "es-CO,es;q=0.9,en;q=0.8",
-  "sec-ch-ua": "\"Chromium\";v=\"151\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\"151\"",
-  "sec-ch-ua-mobile": "?0",
-  "sec-ch-ua-platform": "\"macOS\"",
-  "Sec-Fetch-Dest": "document",
-  "Sec-Fetch-Mode": "navigate",
-  "Sec-Fetch-Site": "none",
-  "Upgrade-Insecure-Requests": "1"
-};
-
-const VIX_API = {
   "User-Agent": VIX_UA,
-  Referer: "https://vixsrc.to/",
-  Accept: "application/json, text/plain, */*",
-  "Accept-Language": "es-CO,es;q=0.9,en;q=0.8",
-  "sec-ch-ua": "\"Chromium\";v=\"151\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\"151\"",
-  "sec-ch-ua-mobile": "?0",
-  "sec-ch-ua-platform": "\"macOS\"",
-  "Sec-Fetch-Dest": "empty",
-  "Sec-Fetch-Mode": "cors",
-  "Sec-Fetch-Site": "same-origin"
+  Accept: "application/json, text/plain, */*"
 };
 
 function playlist(html) {
@@ -260,15 +239,7 @@ function stream(url) {
 }
 
 async function vixsrcFetch(id, season, episode) {
-  try {
-    await kino.fetch(pageUrl(id, season, episode), {
-      headers: VIX_NAV, cookies: true, timeoutMs: 12000
-    });
-  } catch (e) {}
-
-  const r = await kino.fetch(apiUrl(id, season, episode), {
-    headers: VIX_API, cookies: true, timeoutMs: 15000
-  });
+  const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
   const body = await r.text();
 
   if (r.status === 404) {
@@ -291,7 +262,10 @@ async function vixsrcFetch(id, season, episode) {
     const full = src.indexOf("http") === 0
       ? src
       : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
-    const e = await kino.fetch(full, { headers: VIX_NAV, cookies: true, timeoutMs: 15000 });
+    const e = await kino.fetch(full, {
+      headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
+      timeoutMs: 15000
+    });
     html = await e.text();
     if (!e.ok) throw kino.error("unavailable", "embed " + e.status + " len=" + html.length);
   }
