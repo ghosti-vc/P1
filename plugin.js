@@ -253,20 +253,20 @@ function stream(url, embed) {
   return { url, headers };
 }
 
-async function vixsrcFetch(id, season, episode) {
-  const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
-  const body = await r.text();
+async function embedOf(id, season, episode) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
+    const body = await r.text();
 
-  if (r.status === 404) {
-    throw kino.error("not_found", "vixsrc 404",
-      { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
-        "VixSrc does not have this title; try another server.") });
-  }
-  if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status + " len=" + body.length);
+    if (r.status === 404) {
+      throw kino.error("not_found", "vixsrc 404",
+        { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
+          "VixSrc does not have this title; try another server.") });
+    }
+    if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status + " len=" + body.length);
 
-  let html = body;
-  let embed = null;
-  if (body.indexOf("masterPlaylist") < 0) {
+    if (body.indexOf("masterPlaylist") >= 0) return { html: body, embed: null };
+
     let src = null;
     try {
       const j = JSON.parse(body);
@@ -275,20 +275,30 @@ async function vixsrcFetch(id, season, episode) {
       src = null;
     }
     if (!src) throw kino.error("unavailable", "vixsrc sin src len=" + body.length);
-    embed = src.indexOf("http") === 0
+
+    const embed = src.indexOf("http") === 0
       ? src
       : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
     const e = await kino.fetch(embed, {
       headers: { ...VIX, Referer: pageUrl(id, season, episode), Accept: "text/html,application/xhtml+xml,*/*" },
       cookies: true, timeoutMs: 15000
     });
-    html = await e.text();
-    if (!e.ok) throw kino.error("unavailable", "embed " + e.status + " len=" + html.length);
+    const html = await e.text();
+    if (e.ok && html.indexOf("masterPlaylist") >= 0) return { html, embed };
+    if (e.status === 410 && attempt === 0) {
+      await kino.sleep(600);
+      continue;
+    }
+    throw kino.error("unavailable", "embed " + e.status + " len=" + html.length);
   }
+  throw kino.error("unavailable", "embed sin lista");
+}
 
-  const url = playlist(html);
-  if (!url) throw kino.error("unavailable", "vixsrc sin lista len=" + html.length);
-  return stream(url, embed);
+async function vixsrcFetch(id, season, episode) {
+  const got = await embedOf(id, season, episode);
+  const url = playlist(got.html);
+  if (!url) throw kino.error("unavailable", "vixsrc sin lista len=" + got.html.length);
+  return stream(url, got.embed);
 }
 
 async function vixsrcPage(id, season, episode) {
@@ -366,18 +376,17 @@ async function jkSlug(title) {
   if (!r.ok) throw kino.error("unavailable", "jkanime buscar " + r.status);
   const html = await r.text();
 
-  let chunks = html.split("anime__item").slice(1, 25);
-  if (!chunks.length) chunks = html.split("<a ").slice(0, 300);
-
+  const skip = { buscar: 1, anime: 1, jkplayer: 1, directorio: 1, perfil: 1, "ver-anime": 1 };
+  const seen = {};
+  const re = /href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?"/gi;
+  let m;
   let best = null;
   let bestScore = 0;
-  for (const chunk of chunks) {
-    const m = chunk.match(/href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?/i)
-      || chunk.match(/href="\/([a-z0-9-]+)\/?/i);
-    if (!m) continue;
+  while ((m = re.exec(html))) {
     const slug = m[1];
-    if (slug === "buscar" || slug === "anime" || slug === "jkplayer" || slug === "directorio") continue;
-    const text = norm((chunk.match(/>([^<>]{2,120})</) || [])[1] || slug);
+    if (skip[slug] || seen[slug]) continue;
+    seen[slug] = 1;
+    const text = slug.replace(/-/g, " ");
     const score = words.filter((w) => text.indexOf(w) >= 0).length / words.length;
     if (score > bestScore) {
       bestScore = score;
