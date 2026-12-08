@@ -1,5 +1,5 @@
 const UA = "MovioTV/1.0 (+https://github.com/movio-tv)";
-const BROWSER = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+const VIX_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
 const LANG = "es-CO";
 const IMG = "https://image.tmdb.org/t/p/";
 
@@ -206,23 +206,16 @@ export async function episodes(ref) {
 
 const VIX = {
   Referer: "https://vixsrc.to/",
-  Origin: "https://vixsrc.to",
-  "User-Agent": BROWSER,
-  Accept: "application/json, text/plain, */*",
-  "Accept-Language": "es-CO,es;q=0.9,en;q=0.8"
+  "User-Agent": VIX_UA
 };
 
 function playlist(html) {
-  const at = html.indexOf("masterPlaylist");
-  if (at >= 0) {
-    const block = html.slice(at, at + 1500);
-    const u = block.match(/url\s*:\s*["']([^"']+)["']/);
-    const tk = block.match(/token\s*:\s*["']([^"']+)["']/);
-    const x = block.match(/expires\s*:\s*["']?(\d+)/);
-    if (u && tk && x) {
-      const sep = u[1].indexOf("?") >= 0 ? "&" : "?";
-      return u[1] + sep + "token=" + tk[1] + "&expires=" + x[1] + "&h=1&lang=" + (en() ? "en" : "es");
-    }
+  const u = html.match(/url\s*:\s*['"]([^'"]+)['"]/);
+  const tk = html.match(/token['"]?\s*:\s*['"]([^'"]+)['"]/);
+  const x = html.match(/expires['"]?\s*:\s*['"]?(\d+)/);
+  if (u && tk && x) {
+    const sep = u[1].indexOf("?") >= 0 ? "&" : "?";
+    return u[1] + sep + "token=" + tk[1] + "&expires=" + x[1] + "&h=1&lang=en";
   }
   const d = html.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/);
   return d ? d[0].replace(/\\\//g, "/") : null;
@@ -232,47 +225,42 @@ async function vixsrcFetch(id, season, episode) {
   const api = season
     ? "https://vixsrc.to/api/tv/" + id + "/" + season + "/" + episode
     : "https://vixsrc.to/api/movie/" + id;
-  const page = season
-    ? "https://vixsrc.to/tv/" + id + "/" + season + "/" + episode
-    : "https://vixsrc.to/movie/" + id;
 
-  try {
-    await kino.fetch(page, {
-      headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
-      cookies: true, timeoutMs: 12000
-    });
-  } catch (e) {}
-
-  const r = await kino.fetch(api, { headers: VIX, cookies: true, timeoutMs: 12000 });
+  const r = await kino.fetch(api, {
+    headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
+    timeoutMs: 15000
+  });
   if (r.status === 404) {
     throw kino.error("not_found", "vixsrc 404",
       { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
         "VixSrc does not have this title; try another server.") });
   }
   if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status);
+
   const body = await r.text();
-  let src = null;
-  try {
-    const j = JSON.parse(body);
-    src = j.src || (j.data && j.data.src) || null;
-  } catch (e) {
-    src = null;
+  let html = body;
+  if (body.indexOf("masterPlaylist") < 0) {
+    let src = null;
+    try {
+      const j = JSON.parse(body);
+      src = j.src || (j.data && j.data.src) || null;
+    } catch (e) {
+      src = null;
+    }
+    if (src) {
+      const full = src.indexOf("http") === 0
+        ? src
+        : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
+      const e = await kino.fetch(full, {
+        headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
+        timeoutMs: 15000
+      });
+      if (e.ok) html = await e.text();
+    }
   }
-  let url = null;
-  if (src) {
-    const full = src.indexOf("http") === 0
-      ? src
-      : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
-    const e = await kino.fetch(full, {
-      headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
-      cookies: true, timeoutMs: 12000
-    });
-    if (e.ok) url = playlist(await e.text());
-  } else {
-    url = playlist(body);
-  }
+  const url = playlist(html);
   if (!url) throw kino.error("unavailable", "vixsrc sin lista");
-  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": BROWSER } };
+  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA } };
 }
 
 async function vixsrc(id, season, episode) {
@@ -295,8 +283,9 @@ async function vixsrc(id, season, episode) {
   let cap = null;
   try {
     cap = await kino.browser.capture(page, {
-      timeoutMs: 22000,
-      headers: { Referer: "https://vixsrc.to/" }
+      timeoutMs: 25000,
+      match: "playlist|\\\\.m3u8",
+      headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }
     });
   } catch (e) {
     const code = e && e.code;
@@ -317,7 +306,7 @@ async function vixsrc(id, season, episode) {
         "VixSrc did not hand over the video; try another server.") });
   }
   const headers = Object.assign(
-    { Referer: "https://vixsrc.to/", "User-Agent": BROWSER },
+    { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA },
     first.headers || {}
   );
   return { url: first.url, headers };
