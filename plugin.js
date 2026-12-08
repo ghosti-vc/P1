@@ -376,21 +376,32 @@ async function jkSlug(title) {
   if (!r.ok) throw kino.error("unavailable", "jkanime buscar " + r.status);
   const html = await r.text();
 
-  const skip = { buscar: 1, anime: 1, jkplayer: 1, directorio: 1, perfil: 1, "ver-anime": 1 };
+  const skip = {
+    buscar: 1, anime: 1, jkplayer: 1, directorio: 1, perfil: 1,
+    guardado: 1, historial: 1, notificaciones: 1, usuario: 1, dash: 1
+  };
   const seen = {};
-  const re = /href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?"/gi;
-  let m;
   let best = null;
   let bestScore = 0;
-  while ((m = re.exec(html))) {
-    const slug = m[1];
-    if (skip[slug] || seen[slug]) continue;
-    seen[slug] = 1;
-    const text = slug.replace(/-/g, " ");
-    const score = words.filter((w) => text.indexOf(w) >= 0).length / words.length;
-    if (score > bestScore) {
-      bestScore = score;
-      best = slug;
+
+  const patterns = [
+    /data-setbg="[^"]*\/animes\/image\/([a-z0-9-]+)\.[a-z]{3,4}/gi,
+    /href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?"/gi,
+    /href="\/([a-z0-9-]+)\/?"/gi
+  ];
+
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(html))) {
+      const slug = m[1];
+      if (skip[slug] || seen[slug]) continue;
+      seen[slug] = 1;
+      const text = slug.replace(/-/g, " ");
+      const score = words.filter((w) => text.indexOf(w) >= 0).length / words.length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = slug;
+      }
     }
   }
   return bestScore >= 0.5 ? best : null;
