@@ -369,10 +369,11 @@ async function jkSlug(title) {
   let best = null;
   let bestScore = 0;
   for (const chunk of chunks) {
-    const m = chunk.match(/href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?/i);
+    const m = chunk.match(/href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?/i)
+      || chunk.match(/href="\/([a-z0-9-]+)\/?/i);
     if (!m) continue;
     const slug = m[1];
-    if (slug === "buscar" || slug === "anime" || slug === "jkplayer") continue;
+    if (slug === "buscar" || slug === "anime" || slug === "jkplayer" || slug === "directorio") continue;
     const text = norm((chunk.match(/>([^<>]{2,120})</) || [])[1] || slug);
     const score = words.filter((w) => text.indexOf(w) >= 0).length / words.length;
     if (score > bestScore) {
