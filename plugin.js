@@ -315,29 +315,32 @@ async function vixsrcCapture(id, season, episode) {
 }
 
 async function vixsrc(id, season, episode) {
+  let why = "";
+
   try {
     return await vixsrcFetch(id, season, episode);
   } catch (e) {
     if (e && e.code === "not_found") throw e;
+    why = (e && e.message) || "fetch";
   }
 
   try {
     const st = await vixsrcPage(id, season, episode);
     if (st) return st;
+    why += " | page sin lista";
   } catch (e) {
-    if (e && e.code === "blocked") {
-      throw kino.error("unavailable", "vixsrc blocked",
-        { userMessage: t("VixSrc pide una verificación; prueba otro servidor.",
-          "VixSrc asks for a check; try another server.") });
-    }
+    why += " | page " + ((e && e.code) || (e && e.message) || "falló");
   }
 
   try {
     const st = await vixsrcCapture(id, season, episode);
     if (st) return st;
-  } catch (e) {}
+    why += " | capture sin video";
+  } catch (e) {
+    why += " | capture " + ((e && e.code) || (e && e.message) || "falló");
+  }
 
-  throw kino.error("unavailable", "vixsrc sin video",
+  throw kino.error("unavailable", why,
     { userMessage: t("VixSrc no entregó el video; prueba otro servidor.",
       "VixSrc did not hand over the video; try another server.") });
 }
