@@ -228,41 +228,28 @@ function playlist(html) {
   return d ? d[0].replace(/\\\//g, "/") : null;
 }
 
-async function warm(id, season, episode) {
+async function vixsrcFetch(id, season, episode) {
+  const api = season
+    ? "https://vixsrc.to/api/tv/" + id + "/" + season + "/" + episode
+    : "https://vixsrc.to/api/movie/" + id;
   const page = season
     ? "https://vixsrc.to/tv/" + id + "/" + season + "/" + episode
     : "https://vixsrc.to/movie/" + id;
+
   try {
     await kino.fetch(page, {
       headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
       cookies: true, timeoutMs: 12000
     });
   } catch (e) {}
-}
 
-async function vixsrc(id, season, episode) {
-  const api = season
-    ? "https://vixsrc.to/api/tv/" + id + "/" + season + "/" + episode
-    : "https://vixsrc.to/api/movie/" + id;
-
-  await warm(id, season, episode);
-  let r = await kino.fetch(api, { headers: VIX, cookies: true, timeoutMs: 12000 });
-
-  if (r.status === 403 || r.status === 410) {
-    await kino.sleep(500);
-    await warm(id, season, episode);
-    r = await kino.fetch(api, { headers: VIX, cookies: true, timeoutMs: 12000 });
-  }
+  const r = await kino.fetch(api, { headers: VIX, cookies: true, timeoutMs: 12000 });
   if (r.status === 404) {
     throw kino.error("not_found", "vixsrc 404",
       { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
         "VixSrc does not have this title; try another server.") });
   }
-  if (!r.ok) {
-    throw kino.error("unavailable", "vixsrc " + r.status,
-      { userMessage: t("VixSrc no respondió; intenta de nuevo en un momento.",
-        "VixSrc did not answer; try again in a moment.") });
-  }
+  if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status);
   const body = await r.text();
   let src = null;
   try {
@@ -284,12 +271,56 @@ async function vixsrc(id, season, episode) {
   } else {
     url = playlist(body);
   }
-  if (!url) {
-    throw kino.error("not_found", "vixsrc sin lista",
+  if (!url) throw kino.error("unavailable", "vixsrc sin lista");
+  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": BROWSER } };
+}
+
+async function vixsrc(id, season, episode) {
+  try {
+    return await vixsrcFetch(id, season, episode);
+  } catch (e) {
+    if (e && e.code === "not_found") throw e;
+  }
+
+  const page = season
+    ? "https://vixsrc.to/tv/" + id + "/" + season + "/" + episode
+    : "https://vixsrc.to/movie/" + id;
+
+  if (!kino.browser || typeof kino.browser.capture !== "function") {
+    throw kino.error("unavailable", "vixsrc bloqueado",
+      { userMessage: t("VixSrc bloqueó la petición; prueba otro servidor.",
+        "VixSrc blocked the request; try another server.") });
+  }
+
+  let cap = null;
+  try {
+    cap = await kino.browser.capture(page, {
+      timeoutMs: 22000,
+      headers: { Referer: "https://vixsrc.to/" }
+    });
+  } catch (e) {
+    const code = e && e.code;
+    if (code === "blocked") {
+      throw kino.error("unavailable", "vixsrc blocked",
+        { userMessage: t("VixSrc pide una verificación; prueba otro servidor.",
+          "VixSrc asks for a check; try another server.") });
+    }
+    throw kino.error("unavailable", "captura " + (code || "falló"),
+      { userMessage: t("VixSrc no abrió; intenta de nuevo en un momento.",
+        "VixSrc did not open; try again in a moment.") });
+  }
+
+  const first = cap && cap.media && cap.media[0];
+  if (!first || !first.url) {
+    throw kino.error("not_found", "vixsrc sin video",
       { userMessage: t("VixSrc no entregó el video; prueba otro servidor.",
         "VixSrc did not hand over the video; try another server.") });
   }
-  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": BROWSER } };
+  const headers = Object.assign(
+    { Referer: "https://vixsrc.to/", "User-Agent": BROWSER },
+    first.headers || {}
+  );
+  return { url: first.url, headers };
 }
 
 const JK = {
