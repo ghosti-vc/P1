@@ -221,12 +221,24 @@ function playlist(html) {
   return d ? d[0].replace(/\\\//g, "/") : null;
 }
 
-async function vixsrcFetch(id, season, episode) {
-  const api = season
+function apiUrl(id, season, episode) {
+  return season
     ? "https://vixsrc.to/api/tv/" + id + "/" + season + "/" + episode
     : "https://vixsrc.to/api/movie/" + id;
+}
 
-  const r = await kino.fetch(api, {
+function pageUrl(id, season, episode) {
+  return season
+    ? "https://vixsrc.to/tv/" + id + "/" + season + "/" + episode
+    : "https://vixsrc.to/movie/" + id;
+}
+
+function stream(url) {
+  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA } };
+}
+
+async function vixsrcFetch(id, season, episode) {
+  const r = await kino.fetch(apiUrl(id, season, episode), {
     headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
     timeoutMs: 15000
   });
@@ -260,7 +272,30 @@ async function vixsrcFetch(id, season, episode) {
   }
   const url = playlist(html);
   if (!url) throw kino.error("unavailable", "vixsrc sin lista");
-  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA } };
+  return stream(url);
+}
+
+async function vixsrcPage(id, season, episode) {
+  if (!kino.browser || typeof kino.browser.page !== "function") return null;
+  const r = await kino.browser.page(apiUrl(id, season, episode), { timeoutMs: 20000 });
+  if (!r || !r.html) return null;
+  const url = playlist(r.html);
+  return url ? stream(url) : null;
+}
+
+async function vixsrcCapture(id, season, episode) {
+  if (!kino.browser || typeof kino.browser.capture !== "function") return null;
+  const cap = await kino.browser.capture(pageUrl(id, season, episode), {
+    timeoutMs: 25000,
+    match: "playlist|\\\\.m3u8",
+    headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }
+  });
+  const first = cap && cap.media && cap.media[0];
+  if (!first || !first.url) return null;
+  return {
+    url: first.url,
+    headers: Object.assign({ Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }, first.headers || {})
+  };
 }
 
 async function vixsrc(id, season, episode) {
@@ -270,46 +305,25 @@ async function vixsrc(id, season, episode) {
     if (e && e.code === "not_found") throw e;
   }
 
-  const page = season
-    ? "https://vixsrc.to/tv/" + id + "/" + season + "/" + episode
-    : "https://vixsrc.to/movie/" + id;
-
-  if (!kino.browser || typeof kino.browser.capture !== "function") {
-    throw kino.error("unavailable", "vixsrc bloqueado",
-      { userMessage: t("VixSrc bloqueó la petición; prueba otro servidor.",
-        "VixSrc blocked the request; try another server.") });
-  }
-
-  let cap = null;
   try {
-    cap = await kino.browser.capture(page, {
-      timeoutMs: 25000,
-      match: "playlist|\\\\.m3u8",
-      headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }
-    });
+    const st = await vixsrcPage(id, season, episode);
+    if (st) return st;
   } catch (e) {
-    const code = e && e.code;
-    if (code === "blocked") {
+    if (e && e.code === "blocked") {
       throw kino.error("unavailable", "vixsrc blocked",
         { userMessage: t("VixSrc pide una verificación; prueba otro servidor.",
           "VixSrc asks for a check; try another server.") });
     }
-    throw kino.error("unavailable", "captura " + (code || "falló"),
-      { userMessage: t("VixSrc no abrió; intenta de nuevo en un momento.",
-        "VixSrc did not open; try again in a moment.") });
   }
 
-  const first = cap && cap.media && cap.media[0];
-  if (!first || !first.url) {
-    throw kino.error("not_found", "vixsrc sin video",
-      { userMessage: t("VixSrc no entregó el video; prueba otro servidor.",
-        "VixSrc did not hand over the video; try another server.") });
-  }
-  const headers = Object.assign(
-    { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA },
-    first.headers || {}
-  );
-  return { url: first.url, headers };
+  try {
+    const st = await vixsrcCapture(id, season, episode);
+    if (st) return st;
+  } catch (e) {}
+
+  throw kino.error("unavailable", "vixsrc sin video",
+    { userMessage: t("VixSrc no entregó el video; prueba otro servidor.",
+      "VixSrc did not hand over the video; try another server.") });
 }
 
 const JK = {
