@@ -254,9 +254,7 @@ function stream(url, embed) {
 }
 
 async function vixsrcFetch(id, season, episode) {
-  const r = await kino.fetch(apiUrl(id, season, episode), {
-    headers: VIX, cookies: true, timeoutMs: 15000
-  });
+  const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
   const body = await r.text();
 
   if (r.status === 404) {
