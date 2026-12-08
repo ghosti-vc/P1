@@ -1,8 +1,8 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "1.2.0",
-  "apiVersion": 14,
+  "version": "0.1.0",
+  "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
   "author": "movio-tv",
@@ -12,24 +12,7 @@
   "hosts": ["api.themoviedb.org", "image.tmdb.org", "vixsrc.to", "jkanime.net"],
   "streamHosts": "any",
   "fetchHosts": "any",
-  "capabilities": ["home", "search", "browse", "episodes", "resolve", "screen"],
-  "screen": {
-    "label": "Movio",
-    "icon": "play",
-    "menuOpens": "screen"
-  },
-  "recommends": ["kinotvapp/kino-social"],
-  "enhancements": {
-    "20": {
-      "consumes": {
-        "social": {
-          "repo": "kinotvapp/kino-social",
-          "door": "wall",
-          "calls": ["share"]
-        }
-      }
-    }
-  },
+  "capabilities": ["home", "search", "browse", "episodes", "resolve"],
   "settings": [
     {
       "key": "tmdbKey",
