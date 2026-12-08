@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -12,6 +12,7 @@
   "hosts": ["api.themoviedb.org", "image.tmdb.org", "vixsrc.to", "jkanime.net"],
   "streamHosts": "any",
   "fetchHosts": "any",
+  "browser": true,
   "capabilities": ["home", "search", "browse", "episodes", "resolve"],
   "settings": [
     {
