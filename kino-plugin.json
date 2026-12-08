@@ -1,27 +1,24 @@
 {
-  "id": "doramax",
-  "name": "DoramaX",
-  "color": "#C9A7E8",
-  "description": "K-dramas en español latino, en emisión, K-Dramas, películas.",
-  "author": "Ghosti-vc",
-  "version": "1.6.51",
+  "id": "movio",
+  "name": "Movio",
+  "version": "0.1.0",
   "apiVersion": 9,
   "entry": "plugin.js",
-  "capabilities": ["home", "browse", "search", "episodes", "resolve"],
-  "hosts": [
-    "tudorama.com",
-    "www.tudorama.com",
-    "cdn.tudorama.com",
-    "www.doramasyt.com",
-    "doramasyt.com",
-    "image.tmdb.org",
-    "pixeldrain.com",
-    "user-api.fluxcedene.net",
-    "doramasflix.io",
-    "doramaslat.com",
-    "www.doramaslat.com"
-  ],
-  "browser": true,
+  "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
+  "author": "movio-tv",
+  "homepage": "https://github.com/movio-tv",
+  "color": "#2E7D6F",
+  "categories": ["movies", "series", "anime"],
+  "hosts": ["api.themoviedb.org", "image.tmdb.org", "vixsrc.to", "jkanime.net"],
+  "streamHosts": "any",
   "fetchHosts": "any",
-  "streamHosts": "any"
+  "capabilities": ["home", "search", "browse", "episodes", "resolve"],
+  "settings": [
+    {
+      "key": "tmdbKey",
+      "label": "Llave de TMDB (opcional)",
+      "type": "password",
+      "hint": "Solo si tu Kino no trae llave propia"
+    }
+  ]
 }
