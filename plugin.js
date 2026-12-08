@@ -1,5 +1,5 @@
 const UA = "MovioTV/1.0 (+https://github.com/movio-tv)";
-const VIX_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
+const WEB = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
 const LANG = "es-CO";
 const IMG = "https://image.tmdb.org/t/p/";
 
@@ -206,7 +206,7 @@ export async function episodes(ref) {
 
 const VIX = {
   Referer: "https://vixsrc.to/",
-  "User-Agent": VIX_UA,
+  "User-Agent": WEB,
   Accept: "application/json, text/plain, */*"
 };
 
@@ -234,12 +234,29 @@ function pageUrl(id, season, episode) {
     : "https://vixsrc.to/movie/" + id;
 }
 
-function stream(url) {
-  return { url, headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA } };
+function jar() {
+  if (!kino.cookies || typeof kino.cookies.get !== "function") return "";
+  const parts = [];
+  for (const name of ["cf_clearance", "__cf_bm"]) {
+    try {
+      const v = kino.cookies.get("https://vixsrc.to/", name);
+      if (v) parts.push(name + "=" + v);
+    } catch (e) {}
+  }
+  return parts.join("; ");
+}
+
+function stream(url, embed) {
+  const headers = { Referer: embed || "https://vixsrc.to/", "User-Agent": WEB };
+  const c = jar();
+  if (c) headers.Cookie = c;
+  return { url, headers };
 }
 
 async function vixsrcFetch(id, season, episode) {
-  const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
+  const r = await kino.fetch(apiUrl(id, season, episode), {
+    headers: VIX, cookies: true, timeoutMs: 15000
+  });
   const body = await r.text();
 
   if (r.status === 404) {
@@ -250,6 +267,7 @@ async function vixsrcFetch(id, season, episode) {
   if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status + " len=" + body.length);
 
   let html = body;
+  let embed = null;
   if (body.indexOf("masterPlaylist") < 0) {
     let src = null;
     try {
@@ -259,12 +277,12 @@ async function vixsrcFetch(id, season, episode) {
       src = null;
     }
     if (!src) throw kino.error("unavailable", "vixsrc sin src len=" + body.length);
-    const full = src.indexOf("http") === 0
+    embed = src.indexOf("http") === 0
       ? src
       : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
-    const e = await kino.fetch(full, {
-      headers: { ...VIX, Accept: "text/html,application/xhtml+xml,*/*" },
-      timeoutMs: 15000
+    const e = await kino.fetch(embed, {
+      headers: { ...VIX, Referer: pageUrl(id, season, episode), Accept: "text/html,application/xhtml+xml,*/*" },
+      cookies: true, timeoutMs: 15000
     });
     html = await e.text();
     if (!e.ok) throw kino.error("unavailable", "embed " + e.status + " len=" + html.length);
@@ -272,7 +290,7 @@ async function vixsrcFetch(id, season, episode) {
 
   const url = playlist(html);
   if (!url) throw kino.error("unavailable", "vixsrc sin lista len=" + html.length);
-  return stream(url);
+  return stream(url, embed);
 }
 
 async function vixsrcPage(id, season, episode) {
@@ -288,13 +306,13 @@ async function vixsrcCapture(id, season, episode) {
   const cap = await kino.browser.capture(pageUrl(id, season, episode), {
     timeoutMs: 25000,
     match: "playlist|\\\\.m3u8",
-    headers: { Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }
+    headers: { Referer: "https://vixsrc.to/", "User-Agent": WEB }
   });
   const first = cap && cap.media && cap.media[0];
   if (!first || !first.url) return null;
   return {
     url: first.url,
-    headers: Object.assign({ Referer: "https://vixsrc.to/", "User-Agent": VIX_UA }, first.headers || {})
+    headers: Object.assign({ Referer: "https://vixsrc.to/", "User-Agent": WEB }, first.headers || {})
   };
 }
 
@@ -327,9 +345,10 @@ async function vixsrc(id, season, episode) {
 }
 
 const JK = {
-  "User-Agent": UA,
+  "User-Agent": WEB,
   Referer: "https://jkanime.net/",
-  Accept: "text/html,*/*"
+  Accept: "text/html,application/xhtml+xml,*/*",
+  "Accept-Language": "es-CO,es;q=0.9,en;q=0.8"
 };
 
 function norm(s) {
@@ -343,18 +362,24 @@ async function jkSlug(title) {
   if (!words.length) return null;
   const r = await kino.fetch("https://jkanime.net/buscar/" + encodeURIComponent(title) + "/",
     { headers: JK, timeoutMs: 12000 });
-  if (!r.ok) return null;
+  if (!r.ok) throw kino.error("unavailable", "jkanime buscar " + r.status);
   const html = await r.text();
+
+  let chunks = html.split("anime__item").slice(1, 25);
+  if (!chunks.length) chunks = html.split("<a ").slice(0, 300);
+
   let best = null;
   let bestScore = 0;
-  for (const chunk of html.split("anime__item").slice(1, 21)) {
-    const m = chunk.match(/jkanime\.net\/([a-z0-9-]+)\/?/i);
+  for (const chunk of chunks) {
+    const m = chunk.match(/href="(?:https?:\/\/)?(?:www\.)?jkanime\.net\/([a-z0-9-]+)\/?/i);
     if (!m) continue;
-    const text = norm((chunk.match(/>([^<>]{2,120})</) || [])[1] || m[1]);
+    const slug = m[1];
+    if (slug === "buscar" || slug === "anime" || slug === "jkplayer") continue;
+    const text = norm((chunk.match(/>([^<>]{2,120})</) || [])[1] || slug);
     const score = words.filter((w) => text.indexOf(w) >= 0).length / words.length;
     if (score > bestScore) {
       bestScore = score;
-      best = m[1];
+      best = slug;
     }
   }
   return bestScore >= 0.5 ? best : null;
@@ -391,7 +416,7 @@ async function jkanime(title, episode) {
   }
   const final = String(player.url || "");
   if (/\.(?:mp4|mkv|webm|m3u8)(?:\?|$)/i.test(final) && final !== playerUrl) {
-    return { url: final, headers: { Referer: "https://jkanime.net/", "User-Agent": UA } };
+    return { url: final, headers: { Referer: "https://jkanime.net/", "User-Agent": WEB } };
   }
   const ph = await player.text();
   const d = ph.match(/url\s*:\s*["']([^"']+)["']\s*,\s*type\s*:\s*["'](?:mp4|mkv|webm)["']/i)
@@ -403,7 +428,7 @@ async function jkanime(title, episode) {
         "JKAnime did not hand over the video; try another server.") });
   }
   const url = (d[1] || d[0]).replace(/\\\//g, "/");
-  return { url, headers: { Referer: "https://jkanime.net/", "User-Agent": UA } };
+  return { url, headers: { Referer: "https://jkanime.net/", "User-Agent": WEB } };
 }
 
 export async function resolve(ref) {
