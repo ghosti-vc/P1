@@ -58,7 +58,7 @@ function mapItem(d, kind) {
     id: (kind === "movie" ? "m-" : "s-") + d.id,
     ref: (kind === "movie" ? "m-" : "s-") + d.id,
     title: title,
-    kind: kind,
+    kind: kind === "movie" ? "movie" : "series",
     year: year || undefined,
     poster: d.poster_path ? IMG + "w500" + d.poster_path : undefined,
     backdrop: d.backdrop_path ? IMG + "w780" + d.backdrop_path : undefined,
@@ -657,14 +657,36 @@ async function sourceResolve(kind, id, season, episode) {
 
 var STOP = { el: 1, la: 1, los: 1, las: 1, de: 1, del: 1, un: 1, una: 1, y: 1, the: 1, of: 1, a: 1 };
 
+var NUM = {
+  "1": "uno", "2": "dos", "3": "tres", "4": "cuatro", "5": "cinco", "6": "seis",
+  "7": "siete", "8": "ocho", "9": "nueve", "10": "diez", "11": "once", "12": "doce",
+  "13": "trece", "14": "catorce", "15": "quince", "16": "dieciseis", "17": "diecisiete",
+  "18": "dieciocho", "19": "diecinueve", "20": "veinte",
+};
+var NUMR = {};
+for (var nk in NUM) NUMR[NUM[nk]] = nk;
+
+function alts(w) {
+  if (NUM[w]) return [w, NUM[w]];
+  if (NUMR[w]) return [w, NUMR[w]];
+  return [w];
+}
+
 function qwords(s) {
   return slugify(s).split("-").filter(function (w) { return w && !STOP[w]; });
 }
 
-// todas las palabras de la búsqueda deben aparecer (como inicio de palabra) en el texto
+// todas las palabras de la búsqueda deben aparecer; cada una vale por sus grafías
 function hasAll(qw, text) {
   var t = "-" + slugify(text) + "-";
-  for (var i = 0; i < qw.length; i++) if (t.indexOf("-" + qw[i]) < 0) return false;
+  for (var i = 0; i < qw.length; i++) {
+    var a = alts(qw[i]);
+    var ok = false;
+    for (var j = 0; j < a.length; j++) {
+      if (t.indexOf("-" + a[j]) >= 0) { ok = true; break; }
+    }
+    if (!ok) return false;
+  }
   return qw.length > 0;
 }
 
@@ -842,13 +864,17 @@ export async function search(query) {
   // TMDB, JKAnime y las 11 fuentes corren a la vez; lo que llegue a tiempo se muestra
   var jobs = [
     withTimeout((async function () {
-      var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
-      var list = (json && json.results) || [];
-      for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
-        var d = list[i];
-        if (d.media_type !== "movie" && d.media_type !== "tv") continue;
-        var it = mapItem(d, d.media_type === "movie" ? "movie" : "tv");
-        if (it) tmdbOut.push(it);
+      try {
+        var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
+        var list = (json && json.results) || [];
+        for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
+          var d = list[i];
+          if (d.media_type !== "movie" && d.media_type !== "tv") continue;
+          var it = mapItem(d, d.media_type === "movie" ? "movie" : "tv");
+          if (it) tmdbOut.push(it);
+        }
+      } catch (e) {
+        try { kino.log("search tmdb fallo " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
       }
     })(), 6000),
     withTimeout(jkSearch(q).then(function (v) { jkOut = jkTag(v || []); }), 5500),
