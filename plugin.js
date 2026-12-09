@@ -147,11 +147,11 @@ async function vixResolve(kind, id, season, episode) {
     : VIX + "/api/tv/" + id + "/" + season + "/" + episode;
 
   var embed = null;
-  var status = 0;
+  var apiStatus = 0;
 
   try {
     var r = await kino.fetch(api, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
-    status = r.status;
+    apiStatus = r.status;
     if (r.ok) {
       var json = await r.json();
       var src = json && json.src;
@@ -159,20 +159,17 @@ async function vixResolve(kind, id, season, episode) {
     }
   } catch (e) {}
 
-  if (status === 404) {
-    throw kino.error("not_found", "vixsrc api 404", {
-      userMessage: "Ese título no está en el servidor. Prueba con otro.",
-    });
-  }
+  var target = embed || VIX + embedPath;
+  var embedStatus = 0;
 
-  // Camino corto: solo si el manifiesto responde 200 con estas mismas cabeceras.
-  if (embed) {
-    try {
-      var hr = await kino.fetch(embed, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
-      if (hr.ok) {
-        var html = await hr.text();
-        var cand = vixFromHtml(html);
-        if (cand && /token=/.test(cand)) {
+  try {
+    var hr = await kino.fetch(target, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
+    embedStatus = hr.status;
+    if (hr.ok) {
+      var html = await hr.text();
+      var cand = vixFromHtml(html);
+      if (cand && /token=/.test(cand)) {
+        try {
           var tr = await kino.fetch(cand, { headers: vixHeaders(null, cookies), timeoutMs: 10000 });
           if (tr.ok) {
             return {
@@ -181,13 +178,17 @@ async function vixResolve(kind, id, season, episode) {
               headers: vixHeaders(null, cookies),
             };
           }
-        }
+        } catch (e2) {}
       }
-    } catch (e) {}
+    }
+  } catch (e) {}
+
+  if (apiStatus === 404 && embedStatus === 404) {
+    throw kino.error("not_found", "vixsrc 404 api+embed", {
+      userMessage: "Ese título no está en el servidor. Prueba con otro.",
+    });
   }
 
-  // Camino real: el navegador pasa el reto y capturamos el manifiesto.
-  var target = embed || VIX + embedPath;
   var cap = null;
   try {
     cap = await kino.browser.capture(target, {
@@ -197,7 +198,7 @@ async function vixResolve(kind, id, season, episode) {
     });
   } catch (e) {
     throw kino.error("unavailable", "captura: " + ((e && e.message) || "sin media"), {
-      userMessage: status === 403
+      userMessage: apiStatus === 403 || embedStatus === 403
         ? "El servidor bloqueó la petición. Apaga la VPN y reintenta."
         : "No pude sacar el video. Reintenta en un momento.",
     });
@@ -946,7 +947,7 @@ function jkExtractMixdrop(body) {
 function jkExtractStreamtape(body) {
   if (!body) return null;
   var candidates = [];
-  var re = /getElementById\(['"](robotlink|botlink|ideoolink)['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*(?:''\s*\+\s*)?\(?['"]([^'"]+)['"]\)?\.substring\((\d+)\)(?:\.substring\((\d+)\))?/gi;
+  var re = /getElementById\(['"](robotlink|botlink|ideoolink)['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*(?:''\s*\+\s*)?\(?['"]([^"']+)['"]\)?\.substring\((\d+)\)(?:\.substring\((\d+)\))?/gi;
   var m;
   while ((m = re.exec(body)) !== null) {
     var which = (m[1] || "").toLowerCase();
