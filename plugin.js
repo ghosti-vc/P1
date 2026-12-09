@@ -215,7 +215,7 @@ const ORDER = ["https://vidfast.vc", "https://unlimplay.com"];
 const PROBE_MS = 2200;
 const CAP_MS = 11000;
 const CAP_MS_REST = 9000;
-const BUDGET_MS = 24000;
+const BUDGET_MS = 26000;
 
 var NEG = {};
 
@@ -577,6 +577,38 @@ async function panelResolve(kind, id, season, episode) {
   return null;
 }
 
+// busca el título en las fuentes y devuelve el primer video que salga
+async function titleResolve(kind, id) {
+  var title = "";
+  try {
+    var d = await tmdb(kind === "movie" ? "/movie/" + id : "/tv/" + id, { language: LANG });
+    title = kind === "movie" ? d.title : d.name;
+  } catch (e) {
+    return null;
+  }
+  if (!title) return null;
+
+  var tk = "t:" + slugify(title);
+  var srcs = [];
+  for (var i = 0; i < TITLE_SOURCES.length; i++) {
+    if (!isDead(tk, TITLE_SOURCES[i].base)) srcs.push(TITLE_SOURCES[i]);
+  }
+  if (!srcs.length) return null;
+
+  var targets = await Promise.all(srcs.map(function (cfg) {
+    return titleHit(cfg, title).then(function (v) { return v; }, function () { return null; });
+  }));
+
+  for (var j = 0; j < srcs.length; j++) {
+    if (!targets[j]) { markDead(tk, srcs[j].base); continue; }
+    try { kino.log("titulo: " + srcs[j].base.replace(/^https?:\/\//, "")); } catch (e) {}
+    var st = await byTitle(srcs[j], targets[j]);
+    if (st) return st;
+    markDead(tk, srcs[j].base);
+  }
+  return null;
+}
+
 async function sourceResolve(kind, id, season, episode) {
   var k = negKey(kind, id, season, episode);
   var t0 = nowMs();
@@ -606,6 +638,11 @@ async function sourceResolve(kind, id, season, episode) {
   if (hit) return hit;
   markDead(k, head.base);
 
+  // antes de gastar en más capturas, se intenta por título
+  var tt = null;
+  try { tt = await titleResolve(kind, id); } catch (e) { tt = null; }
+  if (tt) return tt;
+
   var alive = [];
   for (i = 0; i < rest.length; i++) {
     var ok = false;
@@ -620,35 +657,6 @@ async function sourceResolve(kind, id, season, episode) {
     var s = await byId(rest[i], kind, id, season, episode, Math.min(CAP_MS_REST, left()));
     if (s) return s;
     markDead(k, rest[i].base);
-  }
-
-  var title = "";
-  try {
-    var d = await tmdb(kind === "movie" ? "/movie/" + id : "/tv/" + id, { language: LANG });
-    title = kind === "movie" ? d.title : d.name;
-  } catch (e) {}
-  if (!title || left() < 4000) return null;
-
-  var tk = "t:" + slugify(title);
-  var tsrc = [];
-  for (i = 0; i < TITLE_SOURCES.length; i++) {
-    if (!isDead(tk, TITLE_SOURCES[i].base)) tsrc.push(TITLE_SOURCES[i]);
-  }
-  if (!tsrc.length) return null;
-
-  var finds = [];
-  for (i = 0; i < tsrc.length; i++) {
-    finds.push(titleHit(tsrc[i], title));
-  }
-
-  for (i = 0; i < tsrc.length; i++) {
-    var target = null;
-    try { target = await finds[i]; } catch (e) { target = null; }
-    if (!target) { markDead(tk, tsrc[i].base); continue; }
-    if (left() < 3000) break;
-    var t = await byTitle(tsrc[i], target);
-    if (t) return t;
-    markDead(tk, tsrc[i].base);
   }
 
   return null;
@@ -677,18 +685,21 @@ function qwords(s) {
   return slugify(s).split("-").filter(function (w) { return w && !STOP[w]; });
 }
 
-// todas las palabras de la búsqueda deben aparecer; cada una vale por sus grafías
+// todas las palabras valen por sus grafías; un número que falte no descarta
 function hasAll(qw, text) {
   var t = "-" + slugify(text) + "-";
+  var missNum = 0;
   for (var i = 0; i < qw.length; i++) {
     var a = alts(qw[i]);
     var ok = false;
     for (var j = 0; j < a.length; j++) {
       if (t.indexOf("-" + a[j]) >= 0) { ok = true; break; }
     }
-    if (!ok) return false;
+    if (ok) continue;
+    if (NUM[qw[i]] || NUMR[qw[i]]) { missNum++; continue; }
+    return false;
   }
-  return qw.length > 0;
+  return qw.length > 0 && missNum <= 1;
 }
 
 async function searchOne(cfg, q, slug) {
