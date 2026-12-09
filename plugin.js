@@ -212,9 +212,9 @@ const TITLE_SOURCES = [
 
 const ORDER = ["https://vidfast.vc", "https://unlimplay.com"];
 const PROBE_MS = 2200;
-const CAP_MS = 9000;
-const CAP_MS_REST = 8000;
-const BUDGET_MS = 20000;
+const CAP_MS = 11000;
+const CAP_MS_REST = 9000;
+const BUDGET_MS = 24000;
 
 var NEG = {};
 
@@ -744,24 +744,29 @@ async function searchOne(cfg, q, slug) {
       Object.keys(o).forEach(function (k) { walk(o[k], d + 1); });
     };
     walk(data, 0);
+    try { kino.log("src " + label + " json items=" + out.length); } catch (e) {}
     return out;
   }
 
   // Fuentes HTML
   var re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,500}?)<\/a>/gi;
   var m;
+  var links = 0;
+  var cand = 0;
   while ((m = re.exec(body)) !== null && out.length < 8) {
+    links++;
     var href2 = m[1];
     if (href2.indexOf("http") !== 0) {
-      if (href2.charAt(0) !== "/") continue;
-      href2 = cfg.base + href2;
+      if (href2.charAt(0) === "#" || href2.indexOf("mailto:") === 0) continue;
+      href2 = cfg.base + "/" + href2.replace(/^\.?\//, "");
     }
     if (href2.indexOf(cfg.base) !== 0 || seen[href2]) continue;
     var tail = href2.slice(cfg.base.length);
     if (tail.length < 3 || /[?&](s|q|search|page|paged)=|\/(page|category|categoria|genero|tag|author)\//i.test(tail)) continue;
+    cand++;
 
     var chunk = m[2] || "";
-    var altM = chunk.match(/alt=["']([^"']+)["']/i);
+    var altM = chunk.match(/alt=["']([^"']+)["']/i) || chunk.match(/title=["']([^"']+)["']/i);
     var txt = (altM ? altM[1] : chunk.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 
     if (!hasAll(qw, tail + " " + txt)) continue;
@@ -777,6 +782,7 @@ async function searchOne(cfg, q, slug) {
       genres: [],
     });
   }
+  try { kino.log("src " + label + " links=" + links + " cand=" + cand + " items=" + out.length); } catch (e) {}
   return out;
 }
 
@@ -867,6 +873,7 @@ export async function search(query) {
       try {
         var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
         var list = (json && json.results) || [];
+        try { kino.log("search tmdb raw=" + list.length); } catch (e0) {}
         for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
           var d = list[i];
           if (d.media_type !== "movie" && d.media_type !== "tv") continue;
@@ -891,6 +898,8 @@ export async function search(query) {
       out.push(arr[i]);
     }
   });
+
+  try { kino.log("search q=" + key + " tmdb=" + tmdbOut.length + " jk=" + jkOut.length + " src=" + srcOut.length + " out=" + out.length); } catch (e) {}
 
   if (out.length) {
     SCACHE[key] = { t: nowMs(), v: out };
