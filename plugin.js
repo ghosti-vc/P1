@@ -178,11 +178,11 @@ const EMB_UA =
 
 const ID_SOURCES = [
   { base: "https://unlimplay.com", movie: "/f/embed/movie/{id}", tv: "/f/embed/tv/{id}/{s}/{e}" },
+  { base: "https://vidfast.vc", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
   { base: "https://web.nxsha.app", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
   { base: "https://embed69.org", movie: "/f/{id}", tv: "/f/{id}/{s}/{e}" },
   { base: "https://movish.to", movie: "/player/movie/{id}", tv: "/player/tv/{id}/{s}/{e}" },
   { base: "https://vimeus.com", movie: "/e/{id}", tv: "/e/{id}/{s}/{e}" },
-  { base: "https://vidfast.vc", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
   { base: "https://vaplayer.ru", movie: "/embed/va_src.php?path={id}", tv: "/embed/va_src.php?path={id}" },
 ];
 
@@ -200,6 +200,8 @@ const TITLE_SOURCES = [
   { base: "https://moviedays.lat", search: "/?s={q}", prefix: "/" },
 ];
 
+const FAST = 2;
+
 function embHeaders(ref) {
   return {
     Referer: ref,
@@ -212,19 +214,20 @@ function embHeaders(ref) {
 
 function pickMedia(cap) {
   var media = (cap && cap.media) || [];
-  var best = null;
-  for (var i = 0; i < media.length; i++) {
+  var i;
+  for (i = 0; i < media.length; i++) {
     var u = media[i].url || "";
-    if (/\.m3u8(\?|$)/i.test(u)) { best = media[i]; break; }
+    if (/(master|playlist)[^/]*\.m3u8|\/playlist\//i.test(u)) return media[i];
   }
-  if (!best) {
-    for (var j = 0; j < media.length; j++) {
-      var v = media[j].url || "";
-      if (/\.mp4(\?|$)/i.test(v)) { best = media[j]; break; }
-    }
+  for (i = media.length - 1; i >= 0; i--) {
+    var v = media[i].url || "";
+    if (/\.m3u8(\?|$)/i.test(v)) return media[i];
   }
-  if (!best || !best.url) return null;
-  return best;
+  for (i = media.length - 1; i >= 0; i--) {
+    var w = media[i].url || "";
+    if (/\.mp4(\?|$)/i.test(w)) return media[i];
+  }
+  return null;
 }
 
 function streamOf(best, ref) {
@@ -248,7 +251,7 @@ async function byId(cfg, kind, id, season, episode) {
   try {
     cap = await kino.browser.capture(cfg.base + path, {
       match: "m3u8",
-      timeoutMs: 11000,
+      timeoutMs: 8000,
       headers: embHeaders(ref),
     });
   } catch (e) {
@@ -281,7 +284,7 @@ async function byTitle(cfg, title) {
   var ref = cfg.base + "/";
   var html = "";
   try {
-    var r = await kino.fetch(searchUrl, { headers: embHeaders(ref), timeoutMs: 9000 });
+    var r = await kino.fetch(searchUrl, { headers: embHeaders(ref), timeoutMs: 7000 });
     if (!r.ok) return null;
     html = await r.text();
   } catch (e) {
@@ -312,7 +315,7 @@ async function byTitle(cfg, title) {
   try {
     cap = await kino.browser.capture(target, {
       match: "m3u8",
-      timeoutMs: 11000,
+      timeoutMs: 8000,
       headers: embHeaders(ref),
     });
   } catch (e) {
@@ -323,49 +326,24 @@ async function byTitle(cfg, title) {
   return streamOf(best, target);
 }
 
-function firstOf(tasks) {
-  return new Promise(function (resolve) {
-    var done = 0;
-    var settled = false;
-    if (!tasks.length) { resolve(null); return; }
-    for (var i = 0; i < tasks.length; i++) {
-      tasks[i].then(function (s) {
-        if (!settled && s && s.url) {
-          settled = true;
-          resolve(s);
-          return;
-        }
-        done++;
-        if (done === tasks.length && !settled) {
-          settled = true;
-          resolve(null);
-        }
-      }, function () {
-        done++;
-        if (done === tasks.length && !settled) {
-          settled = true;
-          resolve(null);
-        }
-      });
-    }
-  });
-}
-
-async function waveResolve(list, fn) {
-  var waves = [list.slice(0, 4), list.slice(4, 8), list.slice(8)];
-  for (var w = 0; w < waves.length; w++) {
-    if (!waves[w].length) continue;
-    var hit = await firstOf(waves[w].map(fn));
-    if (hit) return hit;
-  }
-  return null;
-}
-
 async function sourceResolve(kind, id, season, episode) {
-  var byIdHit = await waveResolve(ID_SOURCES, function (cfg) {
-    return byId(cfg, kind, id, season, episode);
-  });
-  if (byIdHit) return byIdHit;
+  var fast = ID_SOURCES.slice(0, FAST);
+  for (var i = 0; i < fast.length; i++) {
+    var s = await byId(fast[i], kind, id, season, episode);
+    if (s) return s;
+  }
+
+  var vix = null;
+  try {
+    vix = await vixResolve(kind, id, season, episode);
+  } catch (e) {}
+  if (vix) return vix;
+
+  var slow = ID_SOURCES.slice(FAST);
+  for (var j = 0; j < slow.length; j++) {
+    var s2 = await byId(slow[j], kind, id, season, episode);
+    if (s2) return s2;
+  }
 
   var title = "";
   try {
@@ -374,10 +352,10 @@ async function sourceResolve(kind, id, season, episode) {
   } catch (e) {}
 
   if (title) {
-    var byTitleHit = await waveResolve(TITLE_SOURCES, function (cfg) {
-      return byTitle(cfg, title);
-    });
-    if (byTitleHit) return byTitleHit;
+    for (var t = 0; t < TITLE_SOURCES.length; t++) {
+      var s3 = await byTitle(TITLE_SOURCES[t], title);
+      if (s3) return s3;
+    }
   }
 
   return null;
@@ -587,14 +565,18 @@ export async function resolve(ref) {
   if (mm) {
     var hit = await sourceResolve("movie", mm[1]);
     if (hit) return hit;
-    return vixResolve("movie", mm[1]);
+    throw kino.error("not_found", "sin fuente", {
+      userMessage: "Ninguna fuente tiene este título. Prueba con otro.",
+    });
   }
 
   var sm = r.match(/^s-(\d+)-(\d+)x(\d+)$/);
   if (sm) {
     var hit2 = await sourceResolve("tv", sm[1], sm[2], sm[3]);
     if (hit2) return hit2;
-    return vixResolve("tv", sm[1], sm[2], sm[3]);
+    throw kino.error("not_found", "sin fuente", {
+      userMessage: "Ninguna fuente tiene este capítulo. Prueba con otro.",
+    });
   }
 
   throw kino.error("invalid_request", "ref " + r);
