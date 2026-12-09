@@ -461,73 +461,122 @@ async function sourceResolve(kind, id, season, episode) {
 
 // ---------------- búsqueda multi-fuente ----------------
 
+var STOP = { el: 1, la: 1, los: 1, las: 1, de: 1, del: 1, un: 1, una: 1, y: 1, the: 1, of: 1, a: 1 };
+
+function qwords(s) {
+  return slugify(s).split("-").filter(function (w) { return w && !STOP[w]; });
+}
+
+// todas las palabras de la búsqueda deben aparecer (como inicio de palabra) en el texto
+function hasAll(qw, text) {
+  var t = "-" + slugify(text) + "-";
+  for (var i = 0; i < qw.length; i++) if (t.indexOf("-" + qw[i]) < 0) return false;
+  return qw.length > 0;
+}
+
 async function searchOne(cfg, q, slug) {
   var ref = cfg.base + "/";
-  var html = "";
+  var qw = qwords(q);
+  if (!qw.length) qw = [slug];
+  var label = cfg.base.replace(/^https?:\/\/(www\.)?/, "").replace(/\..*$/, "");
+
+  var body = "";
   try {
     var r = await kino.fetch(cfg.base + cfg.search.replace("{q}", encodeURIComponent(q)), {
       headers: embHeaders(ref),
-      timeoutMs: 6000,
+      timeoutMs: 4500,
     });
-    if (!r.ok) return [];
-    html = await r.text();
+    if (!r.ok) {
+      try { kino.log("src " + label + " http=" + r.status); } catch (e) {}
+      return [];
+    }
+    body = await r.text();
   } catch (e) {
+    try { kino.log("src " + label + " fallo " + ((e && e.message) || e)); } catch (e2) {}
     return [];
   }
+  try { kino.log("src " + label + " bytes=" + body.length); } catch (e) {}
 
-  var re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,500}?)<\/a>/gi;
   var out = [];
   var seen = {};
+
+  // Fuentes que responden JSON (tokianime)
+  if (/^\s*[\[{]/.test(body)) {
+    var data = null;
+    try { data = JSON.parse(body); } catch (e) {}
+    var walk = function (o, d) {
+      if (!o || d > 4 || out.length >= 8) return;
+      if (Array.isArray(o)) { o.forEach(function (v) { walk(v, d + 1); }); return; }
+      if (typeof o !== "object") return;
+      var name = o.title || o.name || o.nombre;
+      var key = o.slug || o.id;
+      if (name && key && hasAll(qw, name)) {
+        var href = cfg.base + cfg.prefix + key;
+        if (!seen[href]) {
+          seen[href] = true;
+          out.push({
+            id: "tx-" + label + "-" + slugify(String(key)).slice(-40),
+            ref: "tx|" + cfg.base + "|" + href,
+            title: String(name).slice(0, 110) + " · " + label,
+            kind: "series",
+            poster: o.poster || o.image || o.cover || undefined,
+            genres: [],
+          });
+        }
+        return;
+      }
+      Object.keys(o).forEach(function (k) { walk(o[k], d + 1); });
+    };
+    walk(data, 0);
+    return out;
+  }
+
+  // Fuentes HTML
+  var re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,500}?)<\/a>/gi;
   var m;
-  while ((m = re.exec(html)) !== null && out.length < 8) {
-    var href = m[1];
-    if (href.indexOf("http") !== 0) {
-      if (href.charAt(0) !== "/") continue;
-      href = cfg.base + href;
+  while ((m = re.exec(body)) !== null && out.length < 8) {
+    var href2 = m[1];
+    if (href2.indexOf("http") !== 0) {
+      if (href2.charAt(0) !== "/") continue;
+      href2 = cfg.base + href2;
     }
-    if (href.indexOf(cfg.base) !== 0 || seen[href]) continue;
-    var tail = href.slice(cfg.base.length).toLowerCase();
-    if (tail.indexOf(slug) < 0) continue;
-    seen[href] = true;
+    if (href2.indexOf(cfg.base) !== 0 || seen[href2]) continue;
+    var tail = href2.slice(cfg.base.length);
+    if (tail.length < 3 || /[?&](s|q|search|page|paged)=|\/(page|category|categoria|genero|tag|author)\//i.test(tail)) continue;
 
     var chunk = m[2] || "";
     var altM = chunk.match(/alt=["']([^"']+)["']/i);
-    var txt = altM ? altM[1] : chunk.replace(/<[^>]+>/g, " ");
-    txt = txt.replace(/\s+/g, " ").trim();
-    if (!txt || txt.length < 2) txt = slug.replace(/-/g, " ");
+    var txt = (altM ? altM[1] : chunk.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+
+    if (!hasAll(qw, tail + " " + txt)) continue;
+    seen[href2] = true;
 
     var imgM = chunk.match(/(?:src|data-src|data-setbg)=["']([^"']+\.(?:jpe?g|png|webp)[^"']*)["']/i);
-
     out.push({
-      id: "tx-" + cfg.base.replace(/\W/g, "").slice(-8) + "-" + slug,
-      ref: "tx|" + cfg.base + "|" + href,
-      title: txt.slice(0, 120),
-      kind: /\/anime\/|\/watch\/|\/media\/|\/serie/i.test(tail) ? "series" : "movie",
+      id: "tx-" + label + "-" + slugify(tail).slice(-40),
+      ref: "tx|" + cfg.base + "|" + href2,
+      title: ((txt && txt.length > 1 ? txt : tail.replace(/[-\/]+/g, " ").trim()).slice(0, 110)) + " · " + label,
+      kind: /\/anime\/|\/watch\/|\/media\/|\/serie|\/temporada/i.test(tail) ? "series" : "movie",
       poster: imgM ? (imgM[1].indexOf("http") === 0 ? imgM[1] : cfg.base + imgM[1]) : undefined,
-      genres: ["anime"],
+      genres: [],
     });
   }
   return out;
 }
 
+// Lanza todas las fuentes a la vez; cada una agrega sus resultados apenas responde
 async function searchSources(q, out, seen) {
   var slug = slugify(q);
   if (!slug) return;
-  var jobs = [];
-  for (var i = 0; i < TITLE_SOURCES.length; i++) {
-    jobs.push(searchOne(TITLE_SOURCES[i], q, slug));
-  }
-  var batches = await Promise.all(jobs.map(function (p) {
-    return p.then(function (v) { return v; }, function () { return []; });
+  await Promise.all(TITLE_SOURCES.map(function (cfg) {
+    return searchOne(cfg, q, slug).then(function (list) {
+      for (var j = 0; j < list.length && out.length < 40; j++) {
+        if (seen[list[j].ref]) continue;
+        seen[list[j].ref] = true;
+        out.push(list[j]);
+      }
+    }, function () {});
   }));
-  for (var b = 0; b < batches.length; b++) {
-    for (var j = 0; j < batches[b].length && out.length < 60; j++) {
-      var it = batches[b][j];
-      if (seen[it.ref]) continue;
-      seen[it.ref] = true;
-      out.push(it);
-    }
-  }
 }
 
 // ---------------- exports de catálogo ----------------
@@ -579,6 +628,8 @@ export async function home() {
   return rows;
 }
 
+var SCACHE = {};
+
 export async function search(query) {
   var q = "";
   if (typeof query === "string") q = query;
@@ -586,38 +637,46 @@ export async function search(query) {
   q = q.trim();
   if (!q) return [];
 
+  var key = q.toLowerCase();
+  var c = SCACHE[key];
+  if (c && nowMs() - c.t < 120000) return c.v;
+
+  var tmdbOut = [];
+  var jkOut = [];
+  var srcOut = [];
+
+  // TMDB, JKAnime y las 11 fuentes corren a la vez; lo que llegue a tiempo se muestra
+  var jobs = [
+    withTimeout((async function () {
+      var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
+      var list = (json && json.results) || [];
+      for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
+        var d = list[i];
+        if (d.media_type !== "movie" && d.media_type !== "tv") continue;
+        var it = mapItem(d, d.media_type === "movie" ? "movie" : "tv");
+        if (it) tmdbOut.push(it);
+      }
+    })(), 6000),
+    withTimeout(jkSearch(q).then(function (v) { jkOut = jkTag(v || []); }), 5500),
+    withTimeout(searchSources(q, srcOut, {}), 5500),
+  ];
+  await Promise.all(jobs.map(function (p) { return p.then(function () {}, function () {}); }));
+
   var out = [];
   var seen = {};
-
-  try {
-    var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
-    var list = (json && json.results) || [];
-    for (var i = 0; i < list.length && out.length < 30; i++) {
-      var d = list[i];
-      if (d.media_type !== "movie" && d.media_type !== "tv") continue;
-      var it = mapItem(d, d.media_type === "movie" ? "movie" : "tv");
-      if (!it || seen[it.ref]) continue;
-      seen[it.ref] = true;
-      out.push(it);
+  [tmdbOut, jkOut, srcOut].forEach(function (arr) {
+    for (var i = 0; i < arr.length && out.length < 80; i++) {
+      if (seen[arr[i].ref]) continue;
+      seen[arr[i].ref] = true;
+      out.push(arr[i]);
     }
-  } catch (e) {}
+  });
 
-  try {
-    var jk = await withTimeout(jkSearch(q), 6000);
-    if (jk && jk.length) {
-      jkTag(jk);
-      for (var j = 0; j < jk.length && out.length < 45; j++) {
-        if (seen[jk[j].ref]) continue;
-        seen[jk[j].ref] = true;
-        out.push(jk[j]);
-      }
-    }
-  } catch (e) {}
-
-  try {
-    await withTimeout(searchSources(q, out, seen), 7000);
-  } catch (e) {}
-
+  if (out.length) {
+    SCACHE[key] = { t: nowMs(), v: out };
+    var ks = Object.keys(SCACHE);
+    if (ks.length > 30) delete SCACHE[ks[0]];
+  }
   return out;
 }
 
@@ -1065,23 +1124,32 @@ async function jkSearch(q) {
   if (parts.length > 2) variants.push(parts.slice(0, 3).join(" "));
   if (parts.length > 1) variants.push(parts[0]);
 
-  var seen = {};
-  var all = [];
+  // quita variantes repetidas y lanza todas a la vez
+  var uniq = [];
+  var dup = {};
   for (var v = 0; v < variants.length; v++) {
     var term = variants[v];
-    if (!term || seen["q:" + term.toLowerCase()]) continue;
-    seen["q:" + term.toLowerCase()] = true;
-    try {
-      var html = await jkGet("/buscar/?q=" + encodeURIComponent(term));
-      var batch = jkParseAnimeItems(html);
-      if (batch.length === 0) batch = jkParseHomeCards(html);
-      for (var i = 0; i < batch.length; i++) {
-        if (seen[batch[i].ref]) continue;
-        seen[batch[i].ref] = true;
-        all.push(batch[i]);
-      }
-      if (v === 0 && all.length >= 8) break;
-    } catch (e) {}
+    if (!term || dup[term.toLowerCase()]) continue;
+    dup[term.toLowerCase()] = true;
+    uniq.push(term);
+  }
+
+  var batches = await Promise.all(uniq.map(function (term) {
+    return jkGet("/buscar/?q=" + encodeURIComponent(term), null, { retries: 0, timeoutMs: 5000 }).then(function (html) {
+      var b = jkParseAnimeItems(html);
+      return b.length ? b : jkParseHomeCards(html);
+    }, function () { return []; });
+  }));
+
+  var seen = {};
+  var all = [];
+  for (var b = 0; b < batches.length; b++) {
+    for (var i = 0; i < batches[b].length; i++) {
+      var it = batches[b][i];
+      if (seen[it.ref]) continue;
+      seen[it.ref] = true;
+      all.push(it);
+    }
   }
   all = jkRank(all, q);
   if (all.length > 60) all = all.slice(0, 60);
@@ -1283,4 +1351,4 @@ async function jkResolve(path, force) {
   throw kino.error("unavailable", "jk sin media", {
     userMessage: "Ningún servidor soltó el video. Prueba otro capítulo.",
   });
-} 
+}
