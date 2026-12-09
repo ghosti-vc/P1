@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "6.2.8",
+  "version": "0.4.0",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -14,6 +14,8 @@
     "image.tmdb.org",
     "vixsrc.to",
     "*.vixsrc.to",
+    "unlimplay.com",
+    "*.unlimplay.com",
     "jkanime.bz",
     "*.jkanime.bz",
     "jkanime.net",
