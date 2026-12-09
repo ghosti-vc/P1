@@ -212,9 +212,9 @@ const TITLE_SOURCES = [
 
 const ORDER = ["https://unlimplay.com", "https://vidfast.vc"];
 const PROBE_MS = 2200;
-const BUDGET_MS = 12000;
-const CAP_PRIORITY_MS = 12000;
-const CAP_MS_REST = 5000;
+const CAP_MS = 6000;
+const CAP_MS_REST = 5200;
+const BUDGET_MS = 13000;
 
 var NEG = {};
 
@@ -308,7 +308,7 @@ async function byId(cfg, kind, id, season, episode, ms) {
   try {
     cap = await kino.browser.capture(urlOf(cfg, kind, id, season, episode), {
       match: "m3u8",
-      timeoutMs: ms || CAP_MS_REST,
+      timeoutMs: ms || CAP_MS,
       headers: embHeaders(ref),
     });
   } catch (e) {
@@ -402,18 +402,15 @@ async function sourceResolve(kind, id, season, episode) {
   var head = live[0];
   var rest = live.slice(1);
 
-  // los respaldos se sondean mientras la prioritaria trabaja
   var probes = [];
   for (i = 0; i < rest.length; i++) {
     probes.push(probeOk(rest[i], kind, id, season, episode));
   }
 
-  // correa larga solo para la prioritaria
-  var hit = await byId(head, kind, id, season, episode, Math.min(CAP_PRIORITY_MS, left()));
+  var hit = await byId(head, kind, id, season, episode, CAP_MS);
   if (hit) return hit;
   markDead(k, head.base);
 
-  // se cosecha lo que los sondeos ya respondieron, sin esperar de más
   var alive = [];
   for (i = 0; i < rest.length; i++) {
     var ok = false;
@@ -424,7 +421,7 @@ async function sourceResolve(kind, id, season, episode) {
 
   for (i = 0; i < rest.length; i++) {
     if (!alive[i]) continue;
-    if (left() < 2500) break;
+    if (left() < 3500) break;
     var s = await byId(rest[i], kind, id, season, episode, Math.min(CAP_MS_REST, left()));
     if (s) return s;
     markDead(k, rest[i].base);
@@ -435,7 +432,7 @@ async function sourceResolve(kind, id, season, episode) {
     var d = await tmdb(kind === "movie" ? "/movie/" + id : "/tv/" + id, { language: LANG });
     title = kind === "movie" ? d.title : d.name;
   } catch (e) {}
-  if (!title || left() < 3500) return null;
+  if (!title || left() < 4000) return null;
 
   var tk = "t:" + slugify(title);
   var tsrc = [];
@@ -453,7 +450,7 @@ async function sourceResolve(kind, id, season, episode) {
     var target = null;
     try { target = await finds[i]; } catch (e) { target = null; }
     if (!target) { markDead(tk, tsrc[i].base); continue; }
-    if (left() < 2000) break;
+    if (left() < 3000) break;
     var t = await byTitle(tsrc[i], target);
     if (t) return t;
     markDead(tk, tsrc[i].base);
