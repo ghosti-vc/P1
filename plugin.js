@@ -171,24 +171,40 @@ async function vixResolve(kind, id, season, episode) {
   };
 }
 
-// ---------------- embeds genéricos ----------------
+// ---------------- embeds ----------------
 
-const UL_UA =
+const EMB_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
 
 const EMBEDS = [
-  { base: "https://unlimplay.com", movie: "/f/embed/movie/{id}", tv: "/f/embed/tv/{id}/{s}/{e}", ref: "https://unlimplay.com/" },
-  { base: "https://web.nxsha.app", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}", ref: "https://web.nxsha.app/" },
-  { base: "https://embed69.org", movie: "/f/{id}", tv: "/f/{id}/{s}/{e}", ref: "https://embed69.org/" },
-  { base: "https://movish.to", movie: "/player/movie/{id}", tv: "/player/tv/{id}/{s}/{e}", ref: "https://movish.to/" },
-  { base: "https://vimeus.com", movie: "/e/{id}", tv: "/e/{id}/{s}/{e}", ref: "https://vimeus.com/" },
+  { base: "https://unlimplay.com", movie: "/f/embed/movie/{id}", tv: "/f/embed/tv/{id}/{s}/{e}" },
+  { base: "https://web.nxsha.app", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://embed69.org", movie: "/f/{id}", tv: "/f/{id}/{s}/{e}" },
+  { base: "https://movish.to", movie: "/player/movie/{id}", tv: "/player/tv/{id}/{s}/{e}" },
+  { base: "https://vimeus.com", movie: "/e/{id}", tv: "/e/{id}/{s}/{e}" },
+  { base: "https://player.videasy.to", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
+  { base: "https://vidfast.vc", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
+  { base: "https://vaplayer.ru", movie: "/embed/va_src.php?path={id}", tv: "/embed/va_src.php?path={id}" },
+  { base: "https://lamovie.online", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://lamovie.org", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://pelispanda.org", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://allpeliculas.la", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://moviedays.lat", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://moviedays.top", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
+  { base: "https://lacartoons.com", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://manglarpelis.manglar.fun", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://animeav1.com", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://anime.vitaminagg.vip", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://www.anime-jl.net", movie: "/player/{id}", tv: "/player/{id}" },
+  { base: "https://tokianime.tv", movie: "/embed/{id}", tv: "/embed/{id}" },
+  { base: "https://www.doramasyt.com", movie: "/embed/{id}", tv: "/embed/{id}" },
 ];
 
-function embedHeaders(ref) {
+function embHeaders(ref) {
   return {
     Referer: ref,
     Origin: ref.replace(/\/$/, ""),
-    "User-Agent": UL_UA,
+    "User-Agent": EMB_UA,
     Accept: "*/*",
     "Accept-Language": "es-CO,es;q=0.9",
   };
@@ -199,12 +215,13 @@ async function embedOne(cfg, kind, id, season, episode) {
     ? cfg.movie.replace("{id}", id)
     : cfg.tv.replace("{id}", id).replace("{s}", season).replace("{e}", episode);
 
+  var ref = cfg.base + "/";
   var cap = null;
   try {
     cap = await kino.browser.capture(cfg.base + path, {
       match: "m3u8",
-      timeoutMs: 14000,
-      headers: embedHeaders(cfg.ref),
+      timeoutMs: 11000,
+      headers: embHeaders(ref),
     });
   } catch (e) {
     return null;
@@ -224,7 +241,7 @@ async function embedOne(cfg, kind, id, season, episode) {
   }
   if (!best || !best.url) return null;
 
-  var headers = embedHeaders(cfg.ref);
+  var headers = embHeaders(ref);
   if (best.headers) {
     for (var k in best.headers) if (best.headers[k]) headers[k] = best.headers[k];
   }
@@ -265,11 +282,15 @@ function firstOf(tasks) {
 }
 
 async function embedResolve(kind, id, season, episode) {
-  var tasks = [];
-  for (var i = 0; i < EMBEDS.length; i++) {
-    tasks.push(embedOne(EMBEDS[i], kind, id, season, episode));
+  var waves = [EMBEDS.slice(0, 6), EMBEDS.slice(6, 12), EMBEDS.slice(12)];
+  for (var w = 0; w < waves.length; w++) {
+    var tasks = waves[w].map(function (cfg) {
+      return embedOne(cfg, kind, id, season, episode);
+    });
+    var hit = await firstOf(tasks);
+    if (hit) return hit;
   }
-  return firstOf(tasks);
+  return null;
 }
 
 // ---------------- exports de catálogo ----------------
