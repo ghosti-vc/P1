@@ -386,11 +386,205 @@ async function byTitle(cfg, target) {
   return streamOf(best, target);
 }
 
+// ---------------- panel de Movio ----------------
+
+const PANEL_DEF = "panel-ggort.themovio.app";
+const PANEL_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+function panelHost() {
+  var h = "";
+  try { h = String(kino.config.get("panel") || ""); } catch (e) {}
+  h = h.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();
+  return h || PANEL_DEF;
+}
+
+function panelBase() {
+  return "https://" + panelHost();
+}
+
+function panelHeaders(extra) {
+  var b = panelBase();
+  var h = {
+    "User-Agent": PANEL_UA,
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": "es-CO,es;q=0.9",
+    Referer: b + "/",
+    Origin: b,
+  };
+  if (extra) for (var k in extra) h[k] = extra[k];
+  return h;
+}
+
+function cookieStr(v) {
+  if (!v) return "";
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) {
+    var a = [];
+    for (var i = 0; i < v.length; i++) {
+      if (v[i] && v[i].name) a.push(v[i].name + "=" + v[i].value);
+    }
+    return a.join("; ");
+  }
+  if (typeof v === "object") {
+    var b = [];
+    for (var k in v) if (v[k]) b.push(k + "=" + v[k]);
+    return b.join("; ");
+  }
+  return "";
+}
+
+function panelSaved() {
+  var c = "";
+  try { c = String(kino.storage.get("panel.ck") || ""); } catch (e) {}
+  return c;
+}
+
+function panelDrop() {
+  try { kino.storage.delete("panel.ck"); } catch (e) {
+    try { kino.storage.set("panel.ck", "", { ttlMs: 1000 }); } catch (e2) {}
+  }
+}
+
+async function panelLogin() {
+  var link = "";
+  try { link = String(kino.config.get("enlace") || ""); } catch (e) {}
+  var t = (link.match(/token=([^&]+)/) || [])[1];
+  if (!t) return "";
+
+  var host = panelHost();
+  var cb = "https://" + host + "/auth/callback?token_hash=" +
+    encodeURIComponent(t) + "&type=signup";
+
+  try {
+    await kino.browser.capture(cb, {
+      match: "auth/callback",
+      timeoutMs: 9000,
+      headers: panelHeaders(),
+    });
+  } catch (e) {}
+
+  var raw = null;
+  try { raw = await kino.cookies.get("https://" + host + "/"); } catch (e) {}
+  var ck = cookieStr(raw);
+  if (!ck) return "";
+  try { kino.storage.set("panel.ck", ck, { ttlMs: 604800000 }); } catch (e) {}
+  try { kino.log("panel: sesion guardada"); } catch (e) {}
+  return ck;
+}
+
+function panelPick(obj) {
+  var urls = [];
+  var ids = [];
+
+  (function walk(o, d) {
+    if (!o || d > 6) return;
+    if (typeof o === "string") {
+      if (/^https?:\/\/[^\s"']+\.(m3u8|mp4)/i.test(o)) urls.push(o);
+      return;
+    }
+    if (typeof o !== "object") return;
+    if (Array.isArray(o)) {
+      for (var i = 0; i < o.length; i++) walk(o[i], d + 1);
+      return;
+    }
+    for (var k in o) {
+      if (k === "mediaId" || k === "media_id" || k === "seed") {
+        if (o[k] != null && typeof o[k] !== "object") ids.push(String(o[k]));
+      }
+      walk(o[k], d + 1);
+    }
+  })(obj, 0);
+
+  var u = "";
+  for (var i = 0; i < urls.length; i++) {
+    if (/\.m3u8/i.test(urls[i])) { u = urls[i]; break; }
+  }
+  if (!u && urls.length) u = urls[0];
+  return { url: u, mediaId: ids.length ? ids[0] : "" };
+}
+
+function panelStream(url) {
+  return {
+    url: url,
+    mime: /\.m3u8/i.test(url) ? "application/vnd.apple.mpegurl" : "video/mp4",
+    headers: panelHeaders(),
+  };
+}
+
+async function panelResolve(kind, id, season, episode) {
+  var ck = panelSaved();
+  var link = "";
+  try { link = String(kino.config.get("enlace") || ""); } catch (e) {}
+  if (!ck && !link) return null;
+
+  var q = "?tmdbId=" + encodeURIComponent(id) +
+    "&mediaType=" + (kind === "movie" ? "movie" : "tv");
+  if (kind !== "movie") {
+    q += "&seasonId=" + encodeURIComponent(season) + "&episodeId=" + encodeURIComponent(episode);
+  }
+
+  for (var attempt = 0; attempt < 2; attempt++) {
+    if (!ck) {
+      ck = await panelLogin();
+      if (!ck) return null;
+    }
+
+    var r = null;
+    try {
+      r = await kino.fetch(panelBase() + "/cdn/sources-with-title" + q, {
+        headers: panelHeaders({ Cookie: ck }),
+        timeoutMs: 6000,
+      });
+    } catch (e) {
+      return null;
+    }
+
+    if (r.status === 307 || r.status === 401 || r.status === 403) {
+      panelDrop();
+      ck = "";
+      continue;
+    }
+    if (!r.ok) return null;
+
+    var body = await r.text();
+    var json = null;
+    try { json = JSON.parse(body); } catch (e) {}
+    if (!json) return null;
+
+    var pick = panelPick(json);
+    if (pick.url) return panelStream(pick.url);
+
+    if (pick.mediaId) {
+      try {
+        var sr = await kino.fetch(
+          panelBase() + "/seed?mediaId=" + encodeURIComponent(pick.mediaId),
+          { headers: panelHeaders({ Cookie: ck }), timeoutMs: 6000 }
+        );
+        if (sr.ok) {
+          var sb = await sr.text();
+          var sj = null;
+          try { sj = JSON.parse(sb); } catch (e) {}
+          var sp = panelPick(sj || sb);
+          if (sp && sp.url) return panelStream(sp.url);
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  return null;
+}
+
 async function sourceResolve(kind, id, season, episode) {
   var k = negKey(kind, id, season, episode);
   var t0 = nowMs();
   var left = function () { return BUDGET_MS - (nowMs() - t0); };
   var i;
+
+  var ph = null;
+  try { ph = await panelResolve(kind, id, season, episode); } catch (e) { ph = null; }
+  if (ph) return ph;
 
   var live = [];
   for (i = 0; i < ID_SOURCES.length; i++) {
