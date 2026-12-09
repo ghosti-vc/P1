@@ -22,16 +22,12 @@ function withTimeout(p, ms) {
 }
 
 async function tmdb(path, params) {
-  if (typeof kino.tmdb === "function") return kino.tmdb(path, params);
-  var key = "";
-  try { key = String(kino.config.get("tmdbKey") || ""); } catch (e) {}
-  if (!key) throw kino.error("auth_required", "falta la llave de TMDB");
-  var p = params || {};
-  var q = "api_key=" + encodeURIComponent(key);
-  for (var k in p) q += "&" + k + "=" + encodeURIComponent(p[k]);
-  var r = await kino.fetch("https://api.themoviedb.org/3" + path + "?" + q);
-  if (!r.ok) throw kino.error(r.status === 404 ? "not_found" : "unavailable", "tmdb " + r.status);
-  return r.json();
+  if (typeof kino.tmdb !== "function") {
+    throw kino.error("unavailable", "kino sin kino.tmdb", {
+      userMessage: "Tu versión de Kino no trae el catálogo. Actualiza la app.",
+    });
+  }
+  return kino.tmdb(path, params);
 }
 
 function genresOf(ids) {
@@ -70,7 +66,7 @@ function mapDetails(d, kind) {
   return base;
 }
 
-function rowsFrom(json, kind, genre) {
+function rowsFrom(json, kind) {
   var out = [];
   var list = (json && json.results) || [];
   for (var i = 0; i < list.length && out.length < 20; i++) {
@@ -195,7 +191,7 @@ export async function home() {
   }));
 
   for (var i = 0; i < jobs.length; i++) {
-    var items = rowsFrom(results[i], jobs[i].kind, jobs[i].genre);
+    var items = rowsFrom(results[i], jobs[i].kind);
     if (items.length) {
       rows.push({
         id: "row-" + i,
@@ -264,7 +260,7 @@ export async function search(query) {
 
 export async function browse(ref, cursor) {
   var r = String(ref || "");
-  if (r.indexOf("jk-") === 0) return jkBrowse(r.slice(3), cursor);
+  if (r.indexOf("jk-") === 0) return jkBrowse(r.slice(3));
 
   var page = parseInt(cursor || "1", 10);
   if (!(page > 0)) page = 1;
@@ -296,7 +292,7 @@ export async function browse(ref, cursor) {
   }
 
   var json = await tmdb(path, params);
-  var items = rowsFrom(json, kind === "tv" ? "tv" : "movie", "");
+  var items = rowsFrom(json, kind === "tv" ? "tv" : "movie");
   for (var i = 0; i < items.length; i++) {
     if (kind === "tv") items[i].kind = "series";
   }
@@ -1151,7 +1147,7 @@ async function jkHome() {
   return rows;
 }
 
-async function jkBrowse(ref, cursor) {
+async function jkBrowse(ref) {
   var path = "/";
   if (ref === "dir-aire") {
     path = "/directorio/?filtro=fecha&tipo=TV&estado=1&fecha=none&temporada=none&orden=desc";
@@ -1396,20 +1392,6 @@ async function jkResolve(slugEp, forceIndex) {
   var html = await jkGet(path, null, { retries: 0, timeoutMs: 8000 });
   var servers = jkParseServers(html);
 
-  try {
-    var prefer = kino.config && kino.config.get ? kino.config.get("preferServer") : "";
-    if (prefer && prefer !== "auto") {
-      for (var i = 0; i < servers.length; i++) {
-        if (servers[i].name.indexOf(prefer) >= 0 ||
-          servers[i].label.toLowerCase().indexOf(String(prefer).toLowerCase()) >= 0) {
-          var p = servers.splice(i, 1)[0];
-          servers.unshift(p);
-          break;
-        }
-      }
-    }
-  } catch (e) {}
-
   if (servers.length === 0) {
     throw kino.error("not_found", "sin servidores", {
       userMessage: "No hay servidores para este capítulo.",
@@ -1484,7 +1466,7 @@ async function jkResolve(slugEp, forceIndex) {
 
   if (!primary) {
     throw kino.error("unavailable", "sin stream directo", {
-      userMessage: "No pude sacar el video. Prueba otro servidor en el menú.",
+      userMessage: "No pude sacar el video. Prueba otro capítulo.",
     });
   }
 
