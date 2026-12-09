@@ -22,12 +22,16 @@ function withTimeout(p, ms) {
 }
 
 async function tmdb(path, params) {
-  if (typeof kino.tmdb !== "function") {
-    throw kino.error("unavailable", "kino sin kino.tmdb", {
-      userMessage: "Tu versión de Kino no trae el catálogo. Actualiza la app.",
-    });
-  }
-  return kino.tmdb(path, params);
+  if (typeof kino.tmdb === "function") return kino.tmdb(path, params);
+  var key = "";
+  try { key = String(kino.config.get("tmdbKey") || ""); } catch (e) {}
+  if (!key) throw kino.error("auth_required", "falta la llave de TMDB");
+  var p = params || {};
+  var q = "api_key=" + encodeURIComponent(key);
+  for (var k in p) q += "&" + k + "=" + encodeURIComponent(p[k]);
+  var r = await kino.fetch("https://api.themoviedb.org/3" + path + "?" + q);
+  if (!r.ok) throw kino.error(r.status === 404 ? "not_found" : "unavailable", "tmdb " + r.status);
+  return r.json();
 }
 
 function genresOf(ids) {
@@ -66,7 +70,7 @@ function mapDetails(d, kind) {
   return base;
 }
 
-function rowsFrom(json, kind) {
+function rowsFrom(json, kind, genre) {
   var out = [];
   var list = (json && json.results) || [];
   for (var i = 0; i < list.length && out.length < 20; i++) {
@@ -78,29 +82,7 @@ function rowsFrom(json, kind) {
 
 // ---------------- vixsrc ----------------
 
-function vixCookies() {
-  var out = "";
-  try {
-    if (kino.cookies && typeof kino.cookies.get === "function") {
-      var c = kino.cookies.get(VIX);
-      if (typeof c === "string") out = c;
-      else if (c && c.length) {
-        var arr = [];
-        for (var i = 0; i < c.length; i++) {
-          if (c[i] && c[i].name) arr.push(c[i].name + "=" + c[i].value);
-        }
-        out = arr.join("; ");
-      } else if (c && typeof c === "object") {
-        var parts = [];
-        for (var k in c) if (c[k]) parts.push(k + "=" + c[k]);
-        out = parts.join("; ");
-      }
-    }
-  } catch (e) {}
-  return out;
-}
-
-function vixHeaders(extra, cookies) {
+function vixHeaders(extra) {
   var h = {
     "User-Agent": VIX_UA,
     Referer: VIX + "/",
@@ -108,15 +90,7 @@ function vixHeaders(extra, cookies) {
     Accept: "*/*",
     "Accept-Language": "es-CO,es;q=0.9,en;q=0.8",
   };
-  if (cookies) h.Cookie = cookies;
-  if (extra) for (var k in extra) if (extra[k]) h[k] = extra[k];
-  return h;
-}
-
-function mergeHeaders(priority, base) {
-  var h = {};
-  for (var k in base) h[k] = base[k];
-  for (var j in priority) if (priority[j]) h[j] = priority[j];
+  if (extra) for (var k in extra) h[k] = extra[k];
   return h;
 }
 
@@ -133,74 +107,56 @@ function vixFromHtml(html) {
     }
     return u;
   }
-  return null;
+  var m3 = html.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/);
+  return m3 ? m3[0].replace(/\\\//g, "/") : null;
 }
 
 async function vixResolve(kind, id, season, episode) {
-  var cookies = vixCookies();
-  var embedPath = kind === "movie"
-    ? "/embed/movie/" + id
-    : "/embed/tv/" + id + "/" + season + "/" + episode;
-
   var api = kind === "movie"
     ? VIX + "/api/movie/" + id
     : VIX + "/api/tv/" + id + "/" + season + "/" + episode;
 
-  var embed = null;
-  var apiStatus = 0;
-
-  try {
-    var r = await kino.fetch(api, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
-    apiStatus = r.status;
-    if (r.ok) {
-      var json = await r.json();
-      var src = json && json.src;
-      if (src) embed = src.indexOf("http") === 0 ? src : VIX + src;
-    }
-  } catch (e) {}
-
-  var target = embed || VIX + embedPath;
-  var embedStatus = 0;
-
-  try {
-    var hr = await kino.fetch(target, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
-    embedStatus = hr.status;
-    if (hr.ok) {
-      var html = await hr.text();
-      var cand = vixFromHtml(html);
-      if (cand && /token=/.test(cand)) {
-        try {
-          var tr = await kino.fetch(cand, { headers: vixHeaders(null, cookies), timeoutMs: 10000 });
-          if (tr.ok) {
-            return {
-              url: cand,
-              mime: "application/vnd.apple.mpegurl",
-              headers: vixHeaders(null, cookies),
-            };
-          }
-        } catch (e2) {}
-      }
-    }
-  } catch (e) {}
-
-  if (apiStatus === 404 && embedStatus === 404) {
-    throw kino.error("not_found", "vixsrc 404 api+embed", {
-      userMessage: "Ese título no está en el servidor. Prueba con otro.",
+  var r = await kino.fetch(api, { headers: vixHeaders(), timeoutMs: 12000 });
+  if (!r.ok) {
+    throw kino.error(r.status === 404 ? "not_found" : "unavailable", "vixsrc api " + r.status, {
+      userMessage: r.status === 404
+        ? "Ese título no está en el servidor. Prueba con otro."
+        : "El servidor no responde. Reintenta en un momento.",
     });
+  }
+  var json = await r.json();
+  var src = json && json.src;
+  if (!src) throw kino.error("unavailable", "vixsrc sin src", {
+    userMessage: "El servidor no entregó el video. Prueba otro título.",
+  });
+
+  var embed = src.indexOf("http") === 0 ? src : VIX + src;
+
+  var html = "";
+  try {
+    var hr = await kino.fetch(embed, { headers: vixHeaders(), timeoutMs: 12000 });
+    if (hr.ok) html = await hr.text();
+  } catch (e) {}
+
+  var direct = vixFromHtml(html);
+  if (direct) {
+    return {
+      url: direct,
+      mime: "application/vnd.apple.mpegurl",
+      headers: vixHeaders(),
+    };
   }
 
   var cap = null;
   try {
-    cap = await kino.browser.capture(target, {
+    cap = await kino.browser.capture(embed, {
       match: "playlist",
       timeoutMs: 25000,
-      headers: vixHeaders(null, cookies),
+      headers: vixHeaders(),
     });
   } catch (e) {
     throw kino.error("unavailable", "captura: " + ((e && e.message) || "sin media"), {
-      userMessage: apiStatus === 403 || embedStatus === 403
-        ? "El servidor bloqueó la petición. Apaga la VPN y reintenta."
-        : "No pude sacar el video. Reintenta en un momento.",
+      userMessage: "No pude sacar el video. Reintenta o cambia de título.",
     });
   }
 
@@ -211,17 +167,12 @@ async function vixResolve(kind, id, season, episode) {
     if (/\/playlist\/|\.m3u8(\?|$)/i.test(u)) { best = media[i]; break; }
   }
   if (!best && media.length) best = media[0];
-  if (!best || !best.url) {
-    throw kino.error("unavailable", "captura sin media util", {
-      userMessage: "El servidor no entregó video utilizable. Prueba otro título.",
-    });
-  }
+  if (!best || !best.url) throw kino.error("unavailable", "captura sin media util", {
+    userMessage: "El servidor no entregó video utilizable. Prueba otro título.",
+  });
 
-  return {
-    url: best.url,
-    mime: best.mime || "application/vnd.apple.mpegurl",
-    headers: mergeHeaders(best.headers || {}, vixHeaders(null, cookies)),
-  };
+  var headers = vixHeaders(best.headers || {});
+  return { url: best.url, mime: "application/vnd.apple.mpegurl", headers: headers };
 }
 
 // ---------------- exports de catálogo ----------------
@@ -244,7 +195,7 @@ export async function home() {
   }));
 
   for (var i = 0; i < jobs.length; i++) {
-    var items = rowsFrom(results[i], jobs[i].kind);
+    var items = rowsFrom(results[i], jobs[i].kind, jobs[i].genre);
     if (items.length) {
       rows.push({
         id: "row-" + i,
@@ -313,7 +264,7 @@ export async function search(query) {
 
 export async function browse(ref, cursor) {
   var r = String(ref || "");
-  if (r.indexOf("jk-") === 0) return jkBrowse(r.slice(3));
+  if (r.indexOf("jk-") === 0) return jkBrowse(r.slice(3), cursor);
 
   var page = parseInt(cursor || "1", 10);
   if (!(page > 0)) page = 1;
@@ -345,7 +296,7 @@ export async function browse(ref, cursor) {
   }
 
   var json = await tmdb(path, params);
-  var items = rowsFrom(json, kind === "tv" ? "tv" : "movie");
+  var items = rowsFrom(json, kind === "tv" ? "tv" : "movie", "");
   for (var i = 0; i < items.length; i++) {
     if (kind === "tv") items[i].kind = "series";
   }
@@ -947,7 +898,7 @@ function jkExtractMixdrop(body) {
 function jkExtractStreamtape(body) {
   if (!body) return null;
   var candidates = [];
-  var re = /getElementById\(['"](robotlink|botlink|ideoolink)['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*(?:''\s*\+\s*)?\(?['"]([^"']+)['"]\)?\.substring\((\d+)\)(?:\.substring\((\d+)\))?/gi;
+  var re = /getElementById\(['"](robotlink|botlink|ideoolink)['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*(?:''\s*\+\s*)?\(?['"]([^'"]+)['"]\)?\.substring\((\d+)\)(?:\.substring\((\d+)\))?/gi;
   var m;
   while ((m = re.exec(body)) !== null) {
     var which = (m[1] || "").toLowerCase();
@@ -1200,7 +1151,7 @@ async function jkHome() {
   return rows;
 }
 
-async function jkBrowse(ref) {
+async function jkBrowse(ref, cursor) {
   var path = "/";
   if (ref === "dir-aire") {
     path = "/directorio/?filtro=fecha&tipo=TV&estado=1&fecha=none&temporada=none&orden=desc";
@@ -1445,6 +1396,20 @@ async function jkResolve(slugEp, forceIndex) {
   var html = await jkGet(path, null, { retries: 0, timeoutMs: 8000 });
   var servers = jkParseServers(html);
 
+  try {
+    var prefer = kino.config && kino.config.get ? kino.config.get("preferServer") : "";
+    if (prefer && prefer !== "auto") {
+      for (var i = 0; i < servers.length; i++) {
+        if (servers[i].name.indexOf(prefer) >= 0 ||
+          servers[i].label.toLowerCase().indexOf(String(prefer).toLowerCase()) >= 0) {
+          var p = servers.splice(i, 1)[0];
+          servers.unshift(p);
+          break;
+        }
+      }
+    }
+  } catch (e) {}
+
   if (servers.length === 0) {
     throw kino.error("not_found", "sin servidores", {
       userMessage: "No hay servidores para este capítulo.",
@@ -1519,7 +1484,7 @@ async function jkResolve(slugEp, forceIndex) {
 
   if (!primary) {
     throw kino.error("unavailable", "sin stream directo", {
-      userMessage: "No pude sacar el video. Prueba otro capítulo.",
+      userMessage: "No pude sacar el video. Prueba otro servidor en el menú.",
     });
   }
 
