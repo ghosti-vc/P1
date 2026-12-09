@@ -79,45 +79,82 @@ function rowsFrom(json, kind) {
 // ---------------- vixsrc ----------------
 
 function vixRef() {
-  return { Referer: VIX + "/" };
+  return {
+    Referer: VIX + "/",
+    "User-Agent": VIX_UA,
+    Accept: "*/*",
+    "Accept-Language": "es-CO,es;q=0.9,en;q=0.8",
+  };
 }
 
 function vixPlay() {
   return { "User-Agent": VIX_UA, Referer: VIX + "/" };
 }
 
-async function vixResolve(kind, id, season, episode) {
-  var api = kind === "movie"
+function vixPath(kind, id, season, episode) {
+  return kind === "movie"
+    ? "/embed/movie/" + id
+    : "/embed/tv/" + id + "/" + season + "/" + episode;
+}
+
+async function vixApi(kind, id, season, episode) {
+  var url = kind === "movie"
     ? VIX + "/api/movie/" + id
     : VIX + "/api/tv/" + id + "/" + season + "/" + episode;
 
-  var r = await kino.fetch(api, { headers: vixRef(), timeoutMs: 12000 });
-  if (!r.ok) {
-    throw kino.error(r.status === 404 ? "not_found" : "unavailable", "vixsrc api " + r.status, {
-      userMessage: r.status === 404
-        ? "Ese título no está en el servidor. Prueba con otro."
-        : "El servidor no responde. Reintenta en un momento.",
-    });
+  var status = 0;
+  for (var i = 0; i < 3; i++) {
+    if (i > 0) {
+      await new Promise(function (res) { setTimeout(res, 350 * i); });
+    }
+    try {
+      var r = await kino.fetch(url, { headers: vixRef(), timeoutMs: 12000 });
+      status = r.status;
+      if (r.ok) {
+        var json = await r.json();
+        var src = json && json.src;
+        if (src) return { src: src, status: 200 };
+      }
+      if (status === 403) return { src: null, status: 403 };
+    } catch (e) {}
   }
+  return { src: null, status: status };
+}
 
-  var json = await r.json();
-  var src = json && json.src;
-  if (!src) throw kino.error("unavailable", "vixsrc sin src", {
-    userMessage: "El servidor no entregó el video. Prueba otro título.",
-  });
+async function vixResolve(kind, id, season, episode) {
+  var api = await vixApi(kind, id, season, episode);
 
-  var embed = src.indexOf("http") === 0 ? src : VIX + src;
+  var embed = null;
+  if (api.src) embed = api.src.indexOf("http") === 0 ? api.src : VIX + api.src;
+
+  var target = embed;
+  if (!target) {
+    var probe = VIX + vixPath(kind, id, season, episode);
+    var pr = 0;
+    try {
+      var r2 = await kino.fetch(probe, { headers: vixRef(), timeoutMs: 12000 });
+      pr = r2.status;
+    } catch (e) {}
+    if (pr === 404 && api.status === 404) {
+      throw kino.error("not_found", "vixsrc 404 api+embed", {
+        userMessage: "Ese título no está en el servidor. Prueba con otro.",
+      });
+    }
+    target = probe;
+  }
 
   var cap = null;
   try {
-    cap = await kino.browser.capture(embed, {
+    cap = await kino.browser.capture(target, {
       match: "playlist",
       timeoutMs: 25000,
       headers: vixRef(),
     });
   } catch (e) {
     throw kino.error("unavailable", "captura: " + ((e && e.message) || "sin media"), {
-      userMessage: "No pude sacar el video. Reintenta en un momento.",
+      userMessage: api.status === 403
+        ? "El servidor bloqueó la petición. Apaga la VPN y reintenta."
+        : "No pude sacar el video. Reintenta en un momento.",
     });
   }
 
