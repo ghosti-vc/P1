@@ -35,10 +35,16 @@ function withTimeout(p, ms) {
 function log(s) { try { kino.log(s); } catch (e) {} }
 
 async function tmdb(path, params) {
-  if (typeof kino.tmdb === "function") return kino.tmdb(path, params);
+  if (typeof kino.tmdb === "function") {
+    try {
+      return await kino.tmdb(path, params);
+    } catch (e) {
+      log("tmdb kino fallo " + path + " " + ((e && (e.code || e.message)) || e));
+    }
+  }
   var key = "";
   try { key = String(kino.config.get("tmdbKey") || ""); } catch (e) {}
-  if (!key) throw kino.error("auth_required", "falta la llave de TMDB");
+  if (!key) throw kino.error("auth_required", "sin llave de TMDB");
   var q = "?api_key=" + encodeURIComponent(key);
   for (var k in params) q += "&" + k + "=" + encodeURIComponent(params[k]);
   var r = await kino.fetch("https://api.themoviedb.org/3" + path + q);
@@ -547,10 +553,10 @@ function items(list, kind) {
 export async function home() {
   await null;
   var rows = [
-    { title: "Tendencias", path: "/trending/movie/week", kind: "movie", genre: "peliculas" },
-    { title: "Películas populares", path: "/movie/popular", kind: "movie", genre: "peliculas" },
-    { title: "Series populares", path: "/tv/popular", kind: "tv", genre: "series" },
-    { title: "Mejor puntuadas", path: "/movie/top_rated", kind: "movie", genre: "peliculas" },
+    { title: "Tendencias", path: "/trending/movie/week", kind: "movie", genre: "peliculas", ref: "b-trending" },
+    { title: "Películas populares", path: "/movie/popular", kind: "movie", genre: "peliculas", ref: "b-popular-movie" },
+    { title: "Series populares", path: "/tv/popular", kind: "tv", genre: "series", ref: "b-popular-tv" },
+    { title: "Mejor puntuadas", path: "/movie/top_rated", kind: "movie", genre: "peliculas", ref: "b-top" },
     { title: "Animación", path: "/discover/movie", kind: "movie", genre: "animacion", extra: { with_genres: 16 } },
     { title: "Anime", path: "/discover/tv", kind: "tv", genre: "anime", extra: { with_genres: 16, with_origin_country: "JP" } },
     { title: "Terror", path: "/discover/movie", kind: "movie", genre: "terror", extra: { with_genres: 27 } },
@@ -560,19 +566,20 @@ export async function home() {
   for (var i = 0; i < rows.length; i++) {
     var p = { language: LANG, page: 1 };
     if (rows[i].extra) for (var k in rows[i].extra) p[k] = rows[i].extra[k];
-    jobs.push(tmdb(rows[i].path, p).catch(function () { return null; }));
+    jobs.push(tmdb(rows[i].path, p).catch(function (e) {
+      log("home fallo " + ((e && (e.code || e.message)) || e));
+      return null;
+    }));
   }
   var res = await Promise.all(jobs);
   var out = [];
   for (var r = 0; r < rows.length; r++) {
     if (!res[r] || !res[r].results) continue;
-    out.push({
-      id: "h-" + r,
-      title: rows[r].title,
-      genre: rows[r].genre,
-      items: items(res[r].results.slice(0, 30), rows[r].kind),
-    });
+    var list = items(res[r].results.slice(0, 30), rows[r].kind);
+    if (!list.length) { log("home fila vacia " + r); continue; }
+    out.push({ id: "h-" + r, title: rows[r].title, genre: rows[r].genre, ref: rows[r].ref, items: list });
   }
+  log("home filas=" + out.length);
   return out;
 }
 
@@ -585,26 +592,17 @@ export async function search(query) {
   var out = [];
   var seen = {};
 
-  var first = null;
   try {
     var r = await tmdb("/search/multi", { query: q, language: LANG, include_adult: false });
-    first = items((r.results || []).filter(function (m) {
-      return m.media_type === "movie" || m.media_type === "tv";
-    }), "movie");
-    for (var i = 0; i < first.length; i++) {
-      var f = item(
-        (r.results || [])[i] || {},
-        "movie"
-      );
-    }
-    var j = 0;
     for (var k = 0; k < (r.results || []).length && out.length < 20; k++) {
       var m = r.results[k];
       if (m.media_type !== "movie" && m.media_type !== "tv") continue;
       var it = item(m, m.media_type === "tv" ? "tv" : "movie");
       if (it && !seen[it.ref]) { seen[it.ref] = true; out.push(it); }
     }
-  } catch (e) {}
+  } catch (e) {
+    log("search tmdb fallo " + ((e && (e.code || e.message)) || e));
+  }
 
   try { await searchSources(q, out, seen); } catch (e) {}
   return out.slice(0, 60);
@@ -656,9 +654,6 @@ export async function resolve(ref) {
   var p = parseRef(ref);
 
   if (p.kind === "tx") {
-    var ph0 = null;
-    try { ph0 = await panelResolve("movie", slugify(p.href), 0, 0); } catch (e) {}
-    if (ph0) return ph0;
     for (var t = 0; t < ORDER.length; t++) {
       var cfgT = null;
       for (var q = 0; q < ID_SOURCES.length; q++) if (ID_SOURCES[q].base === ORDER[t]) cfgT = ID_SOURCES[q];
