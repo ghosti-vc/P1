@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "8.5.12",
+  "version": "8.5.10",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -39,8 +39,6 @@
     { "key": "panel", "label": "Panel", "type": "text", "default": "panel-ggort.themovio.app",
       "hint": "Host del panel. Cámbialo solo si deja de responder." },
     { "key": "enlace", "label": "Enlace de acceso", "type": "text",
-      "hint": "Enlace del correo. Solo hace falta una vez." },
-    { "key": "tmdbKey", "label": "Llave de TMDB", "type": "password",
-      "hint": "Solo si Kino no trae la suya." }
+      "hint": "Enlace del correo. Solo hace falta una vez." }
   ]
 }
