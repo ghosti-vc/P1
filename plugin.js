@@ -171,6 +171,65 @@ async function vixResolve(kind, id, season, episode) {
   };
 }
 
+// ---------------- unlimplay (fuente de la app) ----------------
+
+const UL = "https://unlimplay.com";
+const UL_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
+
+function ulHeaders() {
+  return {
+    Referer: UL + "/",
+    Origin: UL,
+    "User-Agent": UL_UA,
+    Accept: "*/*",
+    "Accept-Language": "es-CO,es;q=0.9",
+  };
+}
+
+async function ulResolve(kind, id, season, episode) {
+  var path = kind === "movie"
+    ? "/f/embed/movie/" + id
+    : "/f/embed/tv/" + id + "/" + season + "/" + episode;
+  var url = UL + path;
+
+  var cap = null;
+  try {
+    cap = await kino.browser.capture(url, {
+      match: "m3u8",
+      timeoutMs: 16000,
+      headers: ulHeaders(),
+    });
+  } catch (e) {
+    return null;
+  }
+
+  var media = (cap && cap.media) || [];
+  var best = null;
+  for (var i = 0; i < media.length; i++) {
+    var u = media[i].url || "";
+    if (/\.m3u8(\?|$)/i.test(u)) { best = media[i]; break; }
+  }
+  if (!best) {
+    for (var j = 0; j < media.length; j++) {
+      var v = media[j].url || "";
+      if (/\.mp4(\?|$)/i.test(v)) { best = media[j]; break; }
+    }
+  }
+  if (!best || !best.url) return null;
+
+  var headers = ulHeaders();
+  if (best.headers) {
+    for (var k in best.headers) if (best.headers[k]) headers[k] = best.headers[k];
+  }
+
+  return {
+    url: best.url,
+    mime: /\.m3u8/i.test(best.url) ? "application/vnd.apple.mpegurl" : "video/mp4",
+    headers: headers,
+  };
+}
+
 // ---------------- exports de catálogo ----------------
 
 export async function home() {
@@ -372,10 +431,18 @@ export async function resolve(ref) {
   }
 
   var mm = r.match(/^m-(\d+)$/);
-  if (mm) return vixResolve("movie", mm[1]);
+  if (mm) {
+    var ul = await ulResolve("movie", mm[1]);
+    if (ul) return ul;
+    return vixResolve("movie", mm[1]);
+  }
 
   var sm = r.match(/^s-(\d+)-(\d+)x(\d+)$/);
-  if (sm) return vixResolve("tv", sm[1], sm[2], sm[3]);
+  if (sm) {
+    var ul2 = await ulResolve("tv", sm[1], sm[2], sm[3]);
+    if (ul2) return ul2;
+    return vixResolve("tv", sm[1], sm[2], sm[3]);
+  }
 
   throw kino.error("invalid_request", "ref " + r);
 }
