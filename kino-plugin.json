@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -24,31 +24,5 @@
   "streamHosts": "any",
   "fetchHosts": "any",
   "browser": true,
-  "capabilities": ["home", "search", "browse", "episodes", "resolve"],
-  "settings": [
-    {
-      "key": "tmdbKey",
-      "label": "Llave de TMDB (opcional)",
-      "type": "text",
-      "default": ""
-    },
-    {
-      "key": "preferServer",
-      "label": "Servidor de anime preferido",
-      "type": "select",
-      "default": "auto",
-      "options": [
-        { "value": "auto", "label": "Automático" },
-        { "value": "desu", "label": "Desu" },
-        { "value": "nozomi", "label": "Nozomi" },
-        { "value": "fenix", "label": "Fenix" },
-        { "value": "mp4upload", "label": "Mp4Upload" },
-        { "value": "streamwish", "label": "StreamWish" },
-        { "value": "voe", "label": "VOE" },
-        { "value": "mixdrop", "label": "MixDrop" },
-        { "value": "filemoon", "label": "Filemoon" },
-        { "value": "streamtape", "label": "Streamtape" }
-      ]
-    }
-  ]
+  "capabilities": ["home", "search", "browse", "episodes", "resolve"]
 }
