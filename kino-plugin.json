@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "0.2.7",
+  "version": "6.0.0",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
