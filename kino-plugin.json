@@ -27,4 +27,4 @@
   "fetchHosts": "any",
   "browser": true,
   "capabilities": ["home", "search", "browse", "episodes", "resolve"]
-}
+} 
