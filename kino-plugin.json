@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "8.5.22",
+  "version": "8.5.23",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -34,7 +34,6 @@
   "streamHosts": "any",
   "fetchHosts": "any",
   "browser": true,
-  "resolveAhead": true,
   "capabilities": ["home", "search", "browse", "episodes", "resolve"],
   "settings": [
     { "key": "panel", "label": "Panel", "type": "text", "default": "panel-ggort.themovio.app",
