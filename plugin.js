@@ -1283,4 +1283,4 @@ async function jkResolve(path, force) {
   throw kino.error("unavailable", "jk sin media", {
     userMessage: "Ningún servidor soltó el video. Prueba otro capítulo.",
   });
-}
+} 
