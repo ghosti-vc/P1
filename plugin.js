@@ -171,34 +171,40 @@ async function vixResolve(kind, id, season, episode) {
   };
 }
 
-// ---------------- unlimplay (fuente de la app) ----------------
+// ---------------- embeds genéricos ----------------
 
-const UL = "https://unlimplay.com";
 const UL_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
 
-function ulHeaders() {
+const EMBEDS = [
+  { base: "https://unlimplay.com", movie: "/f/embed/movie/{id}", tv: "/f/embed/tv/{id}/{s}/{e}", ref: "https://unlimplay.com/" },
+  { base: "https://web.nxsha.app", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}", ref: "https://web.nxsha.app/" },
+  { base: "https://embed69.org", movie: "/f/{id}", tv: "/f/{id}/{s}/{e}", ref: "https://embed69.org/" },
+  { base: "https://movish.to", movie: "/player/movie/{id}", tv: "/player/tv/{id}/{s}/{e}", ref: "https://movish.to/" },
+  { base: "https://vimeus.com", movie: "/e/{id}", tv: "/e/{id}/{s}/{e}", ref: "https://vimeus.com/" },
+];
+
+function embedHeaders(ref) {
   return {
-    Referer: UL + "/",
-    Origin: UL,
+    Referer: ref,
+    Origin: ref.replace(/\/$/, ""),
     "User-Agent": UL_UA,
     Accept: "*/*",
     "Accept-Language": "es-CO,es;q=0.9",
   };
 }
 
-async function ulResolve(kind, id, season, episode) {
+async function embedOne(cfg, kind, id, season, episode) {
   var path = kind === "movie"
-    ? "/f/embed/movie/" + id
-    : "/f/embed/tv/" + id + "/" + season + "/" + episode;
-  var url = UL + path;
+    ? cfg.movie.replace("{id}", id)
+    : cfg.tv.replace("{id}", id).replace("{s}", season).replace("{e}", episode);
 
   var cap = null;
   try {
-    cap = await kino.browser.capture(url, {
+    cap = await kino.browser.capture(cfg.base + path, {
       match: "m3u8",
-      timeoutMs: 16000,
-      headers: ulHeaders(),
+      timeoutMs: 14000,
+      headers: embedHeaders(cfg.ref),
     });
   } catch (e) {
     return null;
@@ -218,7 +224,7 @@ async function ulResolve(kind, id, season, episode) {
   }
   if (!best || !best.url) return null;
 
-  var headers = ulHeaders();
+  var headers = embedHeaders(cfg.ref);
   if (best.headers) {
     for (var k in best.headers) if (best.headers[k]) headers[k] = best.headers[k];
   }
@@ -228,6 +234,42 @@ async function ulResolve(kind, id, season, episode) {
     mime: /\.m3u8/i.test(best.url) ? "application/vnd.apple.mpegurl" : "video/mp4",
     headers: headers,
   };
+}
+
+function firstOf(tasks) {
+  return new Promise(function (resolve) {
+    var done = 0;
+    var settled = false;
+    if (!tasks.length) { resolve(null); return; }
+    for (var i = 0; i < tasks.length; i++) {
+      tasks[i].then(function (s) {
+        if (!settled && s && s.url) {
+          settled = true;
+          resolve(s);
+          return;
+        }
+        done++;
+        if (done === tasks.length && !settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, function () {
+        done++;
+        if (done === tasks.length && !settled) {
+          settled = true;
+          resolve(null);
+        }
+      });
+    }
+  });
+}
+
+async function embedResolve(kind, id, season, episode) {
+  var tasks = [];
+  for (var i = 0; i < EMBEDS.length; i++) {
+    tasks.push(embedOne(EMBEDS[i], kind, id, season, episode));
+  }
+  return firstOf(tasks);
 }
 
 // ---------------- exports de catálogo ----------------
@@ -432,15 +474,15 @@ export async function resolve(ref) {
 
   var mm = r.match(/^m-(\d+)$/);
   if (mm) {
-    var ul = await ulResolve("movie", mm[1]);
-    if (ul) return ul;
+    var emb = await embedResolve("movie", mm[1]);
+    if (emb) return emb;
     return vixResolve("movie", mm[1]);
   }
 
   var sm = r.match(/^s-(\d+)-(\d+)x(\d+)$/);
   if (sm) {
-    var ul2 = await ulResolve("tv", sm[1], sm[2], sm[3]);
-    if (ul2) return ul2;
+    var emb2 = await embedResolve("tv", sm[1], sm[2], sm[3]);
+    if (emb2) return emb2;
     return vixResolve("tv", sm[1], sm[2], sm[3]);
   }
 
