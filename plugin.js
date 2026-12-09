@@ -12,15 +12,6 @@ const GENRES = {
   878: "ciencia-ficcion", 10770: "tv", 53: "suspenso", 10752: "guerra", 37: "western",
 };
 
-function withTimeout(p, ms) {
-  return Promise.race([
-    p,
-    new Promise(function (res) {
-      setTimeout(function () { res(null); }, ms);
-    }),
-  ]);
-}
-
 async function tmdb(path, params) {
   if (typeof kino.tmdb !== "function") {
     throw kino.error("unavailable", "kino sin kino.tmdb", {
@@ -104,9 +95,6 @@ async function vixApi(kind, id, season, episode) {
 
   var status = 0;
   for (var i = 0; i < 3; i++) {
-    if (i > 0) {
-      await new Promise(function (res) { setTimeout(res, 350 * i); });
-    }
     try {
       var r = await kino.fetch(url, { headers: vixRef(), timeoutMs: 12000 });
       status = r.status;
@@ -216,7 +204,7 @@ export async function home() {
   }
 
   try {
-    var jkRows = await withTimeout(jkHome(), 9000);
+    var jkRows = await jkHome();
     if (jkRows && jkRows.length) {
       for (var r = 0; r < jkRows.length && rows.length < 20; r++) {
         var row = jkRows[r];
@@ -256,7 +244,7 @@ export async function search(query) {
   } catch (e) {}
 
   try {
-    var jk = await withTimeout(jkSearch(q), 6000);
+    var jk = await jkSearch(q);
     if (jk && jk.length) {
       jkTag(jk);
       for (var j = 0; j < jk.length && out.length < 45; j++) {
@@ -419,9 +407,6 @@ async function jkGet(path, referer, opts) {
   var lastErr = null;
   for (var attempt = 0; attempt <= retries; attempt++) {
     try {
-      if (attempt > 0) {
-        await new Promise(function (res) { setTimeout(res, 250 * attempt); });
-      }
       var r = await kino.fetch(url, {
         headers: jkHdr(referer ? { Referer: referer } : null),
         timeoutMs: timeoutMs,
