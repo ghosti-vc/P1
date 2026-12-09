@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "2.2.5",
+  "version": "0.3.4",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -9,17 +9,20 @@
   "homepage": "https://github.com/movio-tv",
   "color": "#2E7D6F",
   "categories": ["movies", "series", "anime"],
-  "hosts": ["api.themoviedb.org", "image.tmdb.org", "vixsrc.to", "jkanime.net"],
+  "hosts": [
+    "api.themoviedb.org",
+    "image.tmdb.org",
+    "vixsrc.to",
+    "*.vixsrc.to",
+    "jkanime.bz",
+    "*.jkanime.bz",
+    "jkanime.net",
+    "*.jkanime.net",
+    "cdn.jkdesa.com",
+    "*.jkdesa.com"
+  ],
   "streamHosts": "any",
   "fetchHosts": "any",
-  "browser": "pages",
-  "capabilities": ["home", "search", "browse", "episodes", "resolve"],
-  "settings": [
-    {
-      "key": "tmdbKey",
-      "label": "Llave de TMDB (opcional)",
-      "type": "password",
-      "hint": "Solo si tu Kino no trae llave propia"
-    }
-  ]
+  "browser": true,
+  "capabilities": ["home", "search", "browse", "episodes", "resolve"]
 }
