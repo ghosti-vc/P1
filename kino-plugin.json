@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -16,6 +16,13 @@
     "*.vixsrc.to",
     "unlimplay.com",
     "*.unlimplay.com",
+    "web.nxsha.app",
+    "embed69.org",
+    "*.embed69.org",
+    "movish.to",
+    "*.movish.to",
+    "vimeus.com",
+    "*.vimeus.com",
     "jkanime.bz",
     "*.jkanime.bz",
     "jkanime.net",
@@ -27,4 +34,4 @@
   "fetchHosts": "any",
   "browser": true,
   "capabilities": ["home", "search", "browse", "episodes", "resolve"]
-} 
+}
