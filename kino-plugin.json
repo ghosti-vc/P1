@@ -1,7 +1,7 @@
 {
   "id": "movio",
   "name": "Movio",
-  "version": "1.3.0",
+  "version": "0.2.5",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Cartelera de películas, series y anime con reproducción desde servidores públicos.",
@@ -9,46 +9,17 @@
   "homepage": "https://github.com/movio-tv",
   "color": "#2E7D6F",
   "categories": ["movies", "series", "anime"],
-  "hosts": [
-    "api.themoviedb.org",
-    "image.tmdb.org",
-    "vixsrc.to",
-    "*.vixsrc.to",
-    "jkanime.bz",
-    "*.jkanime.bz",
-    "jkanime.net",
-    "*.jkanime.net",
-    "cdn.jkdesa.com",
-    "*.jkdesa.com"
-  ],
+  "hosts": ["api.themoviedb.org", "image.tmdb.org", "vixsrc.to", "jkanime.net"],
   "streamHosts": "any",
   "fetchHosts": "any",
-  "browser": true,
+  "browser": "pages",
   "capabilities": ["home", "search", "browse", "episodes", "resolve"],
   "settings": [
     {
       "key": "tmdbKey",
       "label": "Llave de TMDB (opcional)",
-      "type": "text",
-      "default": ""
-    },
-    {
-      "key": "preferServer",
-      "label": "Servidor de anime preferido",
-      "type": "select",
-      "default": "auto",
-      "options": [
-        { "value": "auto", "label": "Automático" },
-        { "value": "desu", "label": "Desu" },
-        { "value": "nozomi", "label": "Nozomi" },
-        { "value": "fenix", "label": "Fenix" },
-        { "value": "mp4upload", "label": "Mp4Upload" },
-        { "value": "streamwish", "label": "StreamWish" },
-        { "value": "voe", "label": "VOE" },
-        { "value": "mixdrop", "label": "MixDrop" },
-        { "value": "filemoon", "label": "Filemoon" },
-        { "value": "streamtape", "label": "Streamtape" }
-      ]
+      "type": "password",
+      "hint": "Solo si tu Kino no trae llave propia"
     }
   ]
 }
