@@ -1,8 +1,9 @@
 {
   "name": "Movio",
   "id": "movio",
-  "version": "8.5.8",
+  "version": "8.5.9",
   "apiVersion": 9,
+  "entry": "plugin.js",
   "userMessage": "Movio: catálogo completo con el panel de la app primero y las 22 fuentes detrás. Si el panel no responde, se cae solo a las demás. El enlace de acceso solo se pega una vez.",
   "home": "https://panel-ggort.themovio.app/",
   "search": "https://panel-ggort.themovio.app/",
