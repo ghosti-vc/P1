@@ -210,7 +210,8 @@ const VIX = {
   Accept: "application/json, text/plain, */*"
 };
 
-function playlist(html) {
+function playlist(raw) {
+  const html = String(raw || "").replace(/\\"/g, '"').replace(/\\\//g, "/");
   const u = html.match(/url\s*:\s*['"]([^'"]+)['"]/);
   const tk = html.match(/token['"]?\s*:\s*['"]([^'"]+)['"]/);
   const x = html.match(/expires['"]?\s*:\s*['"]?(\d+)/);
@@ -219,7 +220,7 @@ function playlist(html) {
     return u[1] + sep + "token=" + tk[1] + "&expires=" + x[1] + "&h=1&lang=en";
   }
   const d = html.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/);
-  return d ? d[0].replace(/\\\//g, "/") : null;
+  return d ? d[0] : null;
 }
 
 function apiUrl(id, season, episode) {
@@ -253,101 +254,89 @@ function stream(url, embed) {
   return { url, headers };
 }
 
-async function embedOf(id, season, episode) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
-    const body = await r.text();
-
-    if (r.status === 404) {
-      throw kino.error("not_found", "vixsrc 404",
-        { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
-          "VixSrc does not have this title; try another server.") });
-    }
-    if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status + " len=" + body.length);
-
-    if (body.indexOf("masterPlaylist") >= 0) return { html: body, embed: null };
-
-    let src = null;
-    try {
-      const j = JSON.parse(body);
-      src = j.src || (j.data && j.data.src) || null;
-    } catch (e) {
-      src = null;
-    }
-    if (!src) throw kino.error("unavailable", "vixsrc sin src len=" + body.length);
-
-    const embed = src.indexOf("http") === 0
-      ? src
-      : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
-    const e = await kino.fetch(embed, {
-      headers: { ...VIX, Referer: pageUrl(id, season, episode), Accept: "text/html,application/xhtml+xml,*/*" },
-      cookies: true, timeoutMs: 15000
-    });
-    const html = await e.text();
-    if (e.ok && html.indexOf("masterPlaylist") >= 0) return { html, embed };
-    if (e.status === 410 && attempt === 0) {
-      await kino.sleep(600);
-      continue;
-    }
-    throw kino.error("unavailable", "embed " + e.status + " len=" + html.length);
-  }
-  throw kino.error("unavailable", "embed sin lista");
-}
-
 async function vixsrcFetch(id, season, episode) {
-  const got = await embedOf(id, season, episode);
-  const url = playlist(got.html);
-  if (!url) throw kino.error("unavailable", "vixsrc sin lista len=" + got.html.length);
-  return stream(url, got.embed);
+  const r = await kino.fetch(apiUrl(id, season, episode), { headers: VIX, timeoutMs: 15000 });
+  const body = await r.text();
+
+  if (r.status === 404) {
+    throw kino.error("not_found", "vixsrc 404",
+      { userMessage: t("VixSrc no tiene este título; prueba otro servidor.",
+        "VixSrc does not have this title; try another server.") });
+  }
+  if (!r.ok) throw kino.error("unavailable", "vixsrc " + r.status + " len=" + body.length);
+
+  if (body.indexOf("masterPlaylist") >= 0) {
+    const url = playlist(body);
+    if (url) return { st: stream(url, null) };
+  }
+
+  let src = null;
+  try {
+    const j = JSON.parse(body);
+    src = j.src || (j.data && j.data.src) || null;
+  } catch (e) {
+    src = null;
+  }
+  if (!src) throw kino.error("unavailable", "vixsrc sin src len=" + body.length);
+
+  const embed = src.indexOf("http") === 0
+    ? src
+    : "https://vixsrc.to" + (src.charAt(0) === "/" ? src : "/" + src);
+
+  const e = await kino.fetch(embed, {
+    headers: { ...VIX, Referer: pageUrl(id, season, episode), Accept: "text/html,application/xhtml+xml,*/*" },
+    cookies: true, timeoutMs: 15000
+  });
+  const html = await e.text();
+  const url = e.ok ? playlist(html) : null;
+  if (url) return { st: stream(url, embed) };
+
+  return { embed, html: e.ok ? html : "" };
 }
 
-async function vixsrcPage(id, season, episode) {
-  if (!kino.browser || typeof kino.browser.page !== "function") return null;
-  const r = await kino.browser.page(apiUrl(id, season, episode), { timeoutMs: 20000 });
-  if (!r || !r.html) return null;
-  const url = playlist(r.html);
-  return url ? stream(url) : null;
-}
-
-async function vixsrcCapture(id, season, episode) {
+async function vixsrcCapture(embed, page) {
   if (!kino.browser || typeof kino.browser.capture !== "function") return null;
-  const cap = await kino.browser.capture(pageUrl(id, season, episode), {
+  const cap = await kino.browser.capture(embed, {
     timeoutMs: 25000,
     match: "playlist|\\\\.m3u8",
-    headers: { Referer: "https://vixsrc.to/", "User-Agent": WEB }
+    headers: { Referer: page, "User-Agent": WEB }
   });
   const first = cap && cap.media && cap.media[0];
   if (!first || !first.url) return null;
   return {
     url: first.url,
-    headers: Object.assign({ Referer: "https://vixsrc.to/", "User-Agent": WEB }, first.headers || {})
+    headers: Object.assign({ Referer: embed, "User-Agent": WEB }, first.headers || {})
   };
 }
 
 async function vixsrc(id, season, episode) {
   let why = "";
+  const page = pageUrl(id, season, episode);
 
   try {
-    return await vixsrcFetch(id, season, episode);
+    const got = await vixsrcFetch(id, season, episode);
+    if (got.st) return got.st;
+    why = "sin lista";
+    if (got.embed) {
+      try {
+        const st = await vixsrcCapture(got.embed, page);
+        if (st) return st;
+        why += " | capture sin video";
+      } catch (e) {
+        why += " | capture " + ((e && e.code) || (e && e.message) || "falló");
+      }
+    }
   } catch (e) {
     if (e && e.code === "not_found") throw e;
     why = (e && e.message) || "fetch";
   }
 
   try {
-    const st = await vixsrcPage(id, season, episode);
-    if (st) return st;
-    why += " | page sin lista";
+    const cap = await vixsrcCapture(page, page);
+    if (cap) return cap;
+    why += " | capture ficha sin video";
   } catch (e) {
-    why += " | page " + ((e && e.code) || (e && e.message) || "falló");
-  }
-
-  try {
-    const st = await vixsrcCapture(id, season, episode);
-    if (st) return st;
-    why += " | capture sin video";
-  } catch (e) {
-    why += " | capture " + ((e && e.code) || (e && e.message) || "falló");
+    why += " | capture ficha " + ((e && e.code) || "falló");
   }
 
   throw kino.error("unavailable", why,
