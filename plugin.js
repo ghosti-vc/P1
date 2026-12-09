@@ -212,13 +212,13 @@ const TITLE_SOURCES = [
 ];
 
 const ORDER = ["https://vidfast.vc", "https://unlimplay.com"];
-const STEP_MS = 4500;
+const PROBE_MS = 2200;
+const CAP_MS = 11000;
 const CAP_MS_REST = 9000;
 const CAP_MS_FRAME = 12000;
-const BUDGET_MS = 34000;
+const BUDGET_MS = 30000;
 
 var NEG = {};
-var PRE = {};
 
 function nowMs() {
   try { return Date.now(); } catch (e) { return new Date().getTime(); }
@@ -243,37 +243,6 @@ function markDead(k, base) {
 function rankOf(base) {
   var i = ORDER.indexOf(base);
   return i < 0 ? 99 : i;
-}
-
-// marcador por fuente: sube cuando entrega, baja cuando falla
-var SCORE = null;
-
-function scores() {
-  if (SCORE) return SCORE;
-  SCORE = {};
-  try {
-    var j = kino.storage.get("rank");
-    if (j) SCORE = JSON.parse(String(j)) || {};
-  } catch (e) { SCORE = {}; }
-  return SCORE;
-}
-
-function bump(base, d) {
-  var s = scores();
-  var v = (s[base] || 0) + d;
-  if (v > 20) v = 20;
-  if (v < -20) v = -20;
-  s[base] = v;
-  try { kino.storage.set("rank", JSON.stringify(s), { ttlMs: 2592000000 }); } catch (e) {}
-}
-
-function ordered() {
-  var s = scores();
-  return ID_SOURCES.slice().sort(function (a, b) {
-    var d = (s[b.base] || 0) - (s[a.base] || 0);
-    if (d) return d;
-    return rankOf(a.base) - rankOf(b.base);
-  });
 }
 
 function embHeaders(ref) {
@@ -322,13 +291,26 @@ function urlOf(cfg, kind, id, season, episode) {
     : cfg.tv.replace("{id}", id).replace("{s}", season).replace("{e}", episode));
 }
 
+async function probeOk(cfg, kind, id, season, episode) {
+  var ref = cfg.base + "/";
+  try {
+    var r = await kino.fetch(urlOf(cfg, kind, id, season, episode), {
+      headers: embHeaders(ref),
+      timeoutMs: PROBE_MS,
+    });
+    return !!r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function byId(cfg, kind, id, season, episode, ms) {
   var ref = cfg.base + "/";
   var cap = null;
   try {
     cap = await kino.browser.capture(urlOf(cfg, kind, id, season, episode), {
       match: "m3u8",
-      timeoutMs: ms || STEP_MS,
+      timeoutMs: ms || CAP_MS,
       headers: embHeaders(ref),
     });
   } catch (e) {
@@ -342,17 +324,18 @@ async function byId(cfg, kind, id, season, episode, ms) {
 function slugify(s) {
   return String(s || "")
     .toLowerCase()
-    .replace(/[áàâä]/g, "a")
+    .replace(/[áàäâ]/g, "a")
     .replace(/[éèëê]/g, "e")
     .replace(/[íìïî]/g, "i")
     .replace(/[óòöô]/g, "o")
-    .replace(/[úùûü]/g, "u")
+    .replace(/[úùüû]/g, "u")
     .replace(/ñ/g, "n")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
 }
 
+// reproductores incrustados que trae la ficha
 function iframes(html) {
   var out = [];
   var seen = {};
@@ -409,6 +392,7 @@ async function titleHit(cfg, title) {
 async function byTitle(cfg, target) {
   var ref = cfg.base + "/";
 
+  // primero se mira la ficha: si trae reproductor incrustado, se captura ese
   var html = "";
   try {
     var r = await kino.fetch(target, { headers: embHeaders(ref), timeoutMs: 8000 });
@@ -629,6 +613,7 @@ async function panelResolve(kind, id, season, episode) {
   return null;
 }
 
+// busca el título en las fuentes y devuelve el primer video que salga
 async function titleResolve(kind, id) {
   var title = "";
   try {
@@ -664,51 +649,53 @@ async function sourceResolve(kind, id, season, episode) {
   var k = negKey(kind, id, season, episode);
   var t0 = nowMs();
   var left = function () { return BUDGET_MS - (nowMs() - t0); };
+  var i;
 
   var ph = null;
   try { ph = await panelResolve(kind, id, season, episode); } catch (e) { ph = null; }
   if (ph) return ph;
 
-  var list = ordered();
-  for (var i = 0; i < list.length; i++) {
-    if (left() < 4000) break;
-    var cfg = list[i];
-    if (isDead(k, cfg.base)) continue;
-    var ms = Math.min(STEP_MS, left());
-    var st = await byId(cfg, kind, id, season, episode, ms);
-    if (st) {
-      bump(cfg.base, 1);
-      try { kino.log("ok: " + cfg.base.replace(/^https?:\/\//, "")); } catch (e) {}
-      return st;
-    }
-    bump(cfg.base, -1);
-    markDead(k, cfg.base);
+  var live = [];
+  for (i = 0; i < ID_SOURCES.length; i++) {
+    if (!isDead(k, ID_SOURCES[i].base)) live.push(ID_SOURCES[i]);
+  }
+  if (!live.length) live = ID_SOURCES.slice();
+  live.sort(function (a, b) { return rankOf(a.base) - rankOf(b.base); });
+
+  var head = live[0];
+  var rest = live.slice(1);
+
+  var probes = [];
+  for (i = 0; i < rest.length; i++) {
+    probes.push(probeOk(rest[i], kind, id, season, episode));
   }
 
+  var hit = await byId(head, kind, id, season, episode, CAP_MS);
+  if (hit) return hit;
+  markDead(k, head.base);
+
+  // antes de gastar en más capturas, se intenta por título
   var tt = null;
   try { tt = await titleResolve(kind, id); } catch (e) { tt = null; }
   if (tt) return tt;
 
+  var alive = [];
+  for (i = 0; i < rest.length; i++) {
+    var ok = false;
+    try { ok = await probes[i]; } catch (e) { ok = false; }
+    alive.push(!!ok);
+    if (!ok) markDead(k, rest[i].base);
+  }
+
+  for (i = 0; i < rest.length; i++) {
+    if (!alive[i]) continue;
+    if (left() < 3500) break;
+    var s = await byId(rest[i], kind, id, season, episode, Math.min(CAP_MS_REST, left()));
+    if (s) return s;
+    markDead(k, rest[i].base);
+  }
+
   return null;
-}
-
-export async function prepare(ref) {
-  await null;
-  var r = String(ref || "");
-  var sm = r.match(/^s-(\d+)-(\d+)x(\d+)$/);
-  if (!sm) return;
-  var id = sm[1];
-  var se = sm[2];
-  var ep = parseInt(sm[3], 10) + 1;
-  var next = "s-" + id + "-" + se + "x" + ep;
-  if (PRE[next]) return;
-
-  var st = null;
-  try { st = await sourceResolve("tv", id, se, String(ep)); } catch (e) { st = null; }
-  if (!st) return;
-  PRE[next] = st;
-  try { kino.storage.set("pre:" + next, JSON.stringify(st), { ttlMs: 1800000 }); } catch (e) {}
-  try { kino.log("preparado: " + next); } catch (e) {}
 }
 
 // ---------------- búsqueda multi-fuente ----------------
@@ -734,6 +721,7 @@ function qwords(s) {
   return slugify(s).split("-").filter(function (w) { return w && !STOP[w]; });
 }
 
+// todas las palabras valen por sus grafías; un número que falte no descarta
 function hasAll(qw, text) {
   var t = "-" + slugify(text) + "-";
   var missNum = 0;
@@ -776,6 +764,7 @@ async function searchOne(cfg, q, slug) {
   var out = [];
   var seen = {};
 
+  // Fuentes que responden JSON (tokianime)
   if (/^\s*[\[{]/.test(body)) {
     var data = null;
     try { data = JSON.parse(body); } catch (e) {}
@@ -807,6 +796,7 @@ async function searchOne(cfg, q, slug) {
     return out;
   }
 
+  // Fuentes HTML
   var re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,500}?)<\/a>/gi;
   var m;
   var links = 0;
@@ -844,6 +834,7 @@ async function searchOne(cfg, q, slug) {
   return out;
 }
 
+// Lanza todas las fuentes a la vez; cada una agrega sus resultados apenas responde
 async function searchSources(q, out, seen) {
   var slug = slugify(q);
   if (!slug) return;
@@ -924,6 +915,7 @@ export async function search(query) {
   var jkOut = [];
   var srcOut = [];
 
+  // TMDB se espera completo: si se corta, sus resultados se pierden
   var tmdbJob = (async function () {
     try {
       var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
@@ -1081,20 +1073,6 @@ export async function resolve(ref) {
     return jkResolve(slug + "/" + num, force);
   }
 
-  var pre = PRE[r] || null;
-  if (!pre) {
-    try {
-      var pj = kino.storage.get("pre:" + r);
-      if (pj) pre = JSON.parse(String(pj));
-    } catch (e) {}
-  }
-  if (pre) {
-    delete PRE[r];
-    try { kino.storage.delete("pre:" + r); } catch (e) {}
-    try { kino.log("pre: " + r); } catch (e) {}
-    return pre;
-  }
-
   if (r.indexOf("tx|") === 0) {
     var tx = r.split("|");
     var tcfg = null;
@@ -1218,11 +1196,11 @@ function jkMakeId(slug) {
 function jkNorm(s) {
   return String(s || "")
     .toLowerCase()
-    .replace(/[áàâä]/g, "a")
+    .replace(/[áàäâ]/g, "a")
     .replace(/[éèëê]/g, "e")
     .replace(/[íìïî]/g, "i")
     .replace(/[óòöô]/g, "o")
-    .replace(/[úùûü]/g, "u")
+    .replace(/[úùüû]/g, "u")
     .replace(/ñ/g, "n")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
@@ -1426,6 +1404,7 @@ async function jkSearch(q) {
   if (parts.length > 2) variants.push(parts.slice(0, 3).join(" "));
   if (parts.length > 1) variants.push(parts[0]);
 
+  // quita variantes repetidas y lanza todas a la vez
   var uniq = [];
   var dup = {};
   for (var v = 0; v < variants.length; v++) {
