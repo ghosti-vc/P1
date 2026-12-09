@@ -52,6 +52,7 @@ function genresOf(ids) {
 
 function mapItem(d, kind) {
   var title = kind === "movie" ? d.title : d.name;
+  if (!title) title = d.title || d.name || d.original_title || d.original_name;
   if (!title) return null;
   var year = String((kind === "movie" ? d.release_date : d.first_air_date) || "").slice(0, 4);
   return {
@@ -867,23 +868,26 @@ export async function search(query) {
   var jkOut = [];
   var srcOut = [];
 
-  // TMDB, JKAnime y las 11 fuentes corren a la vez; lo que llegue a tiempo se muestra
-  var jobs = [
-    withTimeout((async function () {
-      try {
-        var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
-        var list = (json && json.results) || [];
-        try { kino.log("search tmdb raw=" + list.length); } catch (e0) {}
-        for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
-          var d = list[i];
-          if (d.media_type !== "movie" && d.media_type !== "tv") continue;
-          var it = mapItem(d, d.media_type === "movie" ? "movie" : "tv");
-          if (it) tmdbOut.push(it);
-        }
-      } catch (e) {
-        try { kino.log("search tmdb fallo " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
+  // TMDB se espera completo: si se corta, sus resultados se pierden
+  var tmdbJob = (async function () {
+    try {
+      var json = await tmdb("/search/multi", { language: LANG, query: q, page: 1, include_adult: "false" });
+      var list = (json && json.results) || [];
+      try { kino.log("search tmdb raw=" + list.length); } catch (e0) {}
+      for (var i = 0; i < list.length && tmdbOut.length < 30; i++) {
+        var d = list[i];
+        var mt = d.media_type || (d.first_air_date || d.name ? "tv" : "movie");
+        if (mt !== "movie" && mt !== "tv") continue;
+        var it = mapItem(d, mt === "movie" ? "movie" : "tv");
+        if (it) tmdbOut.push(it);
       }
-    })(), 6000),
+    } catch (e) {
+      try { kino.log("search tmdb fallo " + ((e && (e.code || e.message)) || e)); } catch (e2) {}
+    }
+  })();
+
+  var jobs = [
+    tmdbJob,
     withTimeout(jkSearch(q).then(function (v) { jkOut = jkTag(v || []); }), 5500),
     withTimeout(searchSources(q, srcOut, {}), 5500),
   ];
