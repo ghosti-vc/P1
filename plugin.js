@@ -78,7 +78,29 @@ function rowsFrom(json, kind) {
 
 // ---------------- vixsrc ----------------
 
-function vixHeaders(extra) {
+function vixCookies() {
+  var out = "";
+  try {
+    if (kino.cookies && typeof kino.cookies.get === "function") {
+      var c = kino.cookies.get(VIX);
+      if (typeof c === "string") out = c;
+      else if (c && c.length) {
+        var arr = [];
+        for (var i = 0; i < c.length; i++) {
+          if (c[i] && c[i].name) arr.push(c[i].name + "=" + c[i].value);
+        }
+        out = arr.join("; ");
+      } else if (c && typeof c === "object") {
+        var parts = [];
+        for (var k in c) if (c[k]) parts.push(k + "=" + c[k]);
+        out = parts.join("; ");
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+
+function vixHeaders(extra, cookies) {
   var h = {
     "User-Agent": VIX_UA,
     Referer: VIX + "/",
@@ -86,7 +108,15 @@ function vixHeaders(extra) {
     Accept: "*/*",
     "Accept-Language": "es-CO,es;q=0.9,en;q=0.8",
   };
-  if (extra) for (var k in extra) h[k] = extra[k];
+  if (cookies) h.Cookie = cookies;
+  if (extra) for (var k in extra) if (extra[k]) h[k] = extra[k];
+  return h;
+}
+
+function mergeHeaders(priority, base) {
+  var h = {};
+  for (var k in base) h[k] = base[k];
+  for (var j in priority) if (priority[j]) h[j] = priority[j];
   return h;
 }
 
@@ -103,56 +133,73 @@ function vixFromHtml(html) {
     }
     return u;
   }
-  var m3 = html.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/);
-  return m3 ? m3[0].replace(/\\\//g, "/") : null;
+  return null;
 }
 
 async function vixResolve(kind, id, season, episode) {
+  var cookies = vixCookies();
+  var embedPath = kind === "movie"
+    ? "/embed/movie/" + id
+    : "/embed/tv/" + id + "/" + season + "/" + episode;
+
   var api = kind === "movie"
     ? VIX + "/api/movie/" + id
     : VIX + "/api/tv/" + id + "/" + season + "/" + episode;
 
-  var r = await kino.fetch(api, { headers: vixHeaders(), timeoutMs: 12000 });
-  if (!r.ok) {
-    throw kino.error(r.status === 404 ? "not_found" : "unavailable", "vixsrc api " + r.status, {
-      userMessage: r.status === 404
-        ? "Ese título no está en el servidor. Prueba con otro."
-        : "El servidor no responde. Reintenta en un momento.",
-    });
-  }
-  var json = await r.json();
-  var src = json && json.src;
-  if (!src) throw kino.error("unavailable", "vixsrc sin src", {
-    userMessage: "El servidor no entregó el video. Prueba otro título.",
-  });
+  var embed = null;
+  var status = 0;
 
-  var embed = src.indexOf("http") === 0 ? src : VIX + src;
-
-  var html = "";
   try {
-    var hr = await kino.fetch(embed, { headers: vixHeaders(), timeoutMs: 12000 });
-    if (hr.ok) html = await hr.text();
+    var r = await kino.fetch(api, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
+    status = r.status;
+    if (r.ok) {
+      var json = await r.json();
+      var src = json && json.src;
+      if (src) embed = src.indexOf("http") === 0 ? src : VIX + src;
+    }
   } catch (e) {}
 
-  var direct = vixFromHtml(html);
-  if (direct) {
-    return {
-      url: direct,
-      mime: "application/vnd.apple.mpegurl",
-      headers: vixHeaders(),
-    };
+  if (status === 404) {
+    throw kino.error("not_found", "vixsrc api 404", {
+      userMessage: "Ese título no está en el servidor. Prueba con otro.",
+    });
   }
 
+  // Camino corto: solo si el manifiesto responde 200 con estas mismas cabeceras.
+  if (embed) {
+    try {
+      var hr = await kino.fetch(embed, { headers: vixHeaders(null, cookies), timeoutMs: 12000 });
+      if (hr.ok) {
+        var html = await hr.text();
+        var cand = vixFromHtml(html);
+        if (cand && /token=/.test(cand)) {
+          var tr = await kino.fetch(cand, { headers: vixHeaders(null, cookies), timeoutMs: 10000 });
+          if (tr.ok) {
+            return {
+              url: cand,
+              mime: "application/vnd.apple.mpegurl",
+              headers: vixHeaders(null, cookies),
+            };
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Camino real: el navegador pasa el reto y capturamos el manifiesto.
+  var target = embed || VIX + embedPath;
   var cap = null;
   try {
-    cap = await kino.browser.capture(embed, {
+    cap = await kino.browser.capture(target, {
       match: "playlist",
       timeoutMs: 25000,
-      headers: vixHeaders(),
+      headers: vixHeaders(null, cookies),
     });
   } catch (e) {
     throw kino.error("unavailable", "captura: " + ((e && e.message) || "sin media"), {
-      userMessage: "No pude sacar el video. Reintenta o cambia de título.",
+      userMessage: status === 403
+        ? "El servidor bloqueó la petición. Apaga la VPN y reintenta."
+        : "No pude sacar el video. Reintenta en un momento.",
     });
   }
 
@@ -163,12 +210,17 @@ async function vixResolve(kind, id, season, episode) {
     if (/\/playlist\/|\.m3u8(\?|$)/i.test(u)) { best = media[i]; break; }
   }
   if (!best && media.length) best = media[0];
-  if (!best || !best.url) throw kino.error("unavailable", "captura sin media util", {
-    userMessage: "El servidor no entregó video utilizable. Prueba otro título.",
-  });
+  if (!best || !best.url) {
+    throw kino.error("unavailable", "captura sin media util", {
+      userMessage: "El servidor no entregó video utilizable. Prueba otro título.",
+    });
+  }
 
-  var headers = vixHeaders(best.headers || {});
-  return { url: best.url, mime: "application/vnd.apple.mpegurl", headers: headers };
+  return {
+    url: best.url,
+    mime: best.mime || "application/vnd.apple.mpegurl",
+    headers: mergeHeaders(best.headers || {}, vixHeaders(null, cookies)),
+  };
 }
 
 // ---------------- exports de catálogo ----------------
