@@ -215,7 +215,8 @@ const ORDER = ["https://vidfast.vc", "https://unlimplay.com"];
 const PROBE_MS = 2200;
 const CAP_MS = 11000;
 const CAP_MS_REST = 9000;
-const BUDGET_MS = 26000;
+const CAP_MS_FRAME = 12000;
+const BUDGET_MS = 30000;
 
 var NEG = {};
 
@@ -334,6 +335,24 @@ function slugify(s) {
     .slice(0, 60);
 }
 
+// reproductores incrustados que trae la ficha
+function iframes(html) {
+  var out = [];
+  var seen = {};
+  var re = /<(?:iframe|embed|source)[^>]+src=["']([^"']+)["']/gi;
+  var m;
+  while ((m = re.exec(html)) !== null && out.length < 3) {
+    var u = m[1];
+    if (u.indexOf("//") === 0) u = "https:" + u;
+    if (u.indexOf("http") !== 0) continue;
+    if (/\.(js|css|png|jpe?g|webp|gif|svg|ico)(\?|$)/i.test(u)) continue;
+    if (seen[u]) continue;
+    seen[u] = true;
+    out.push(u);
+  }
+  return out;
+}
+
 async function titleHit(cfg, title) {
   var slug = slugify(title);
   if (!slug) return null;
@@ -372,13 +391,30 @@ async function titleHit(cfg, title) {
 
 async function byTitle(cfg, target) {
   var ref = cfg.base + "/";
+
+  // primero se mira la ficha: si trae reproductor incrustado, se captura ese
+  var html = "";
+  try {
+    var r = await kino.fetch(target, { headers: embHeaders(ref), timeoutMs: 8000 });
+    if (r.ok) html = await r.text();
+  } catch (e) {}
+
+  var frames = iframes(html);
+  for (var f = 0; f < frames.length; f++) {
+    try { kino.log("frame: " + frames[f].replace(/^https?:\/\//, "").slice(0, 60)); } catch (e) {}
+    var cf = null;
+    try {
+      cf = await kino.browser.capture(frames[f], { match: "m3u8", timeoutMs: CAP_MS_FRAME });
+    } catch (e) {
+      cf = null;
+    }
+    var bf = pickMedia(cf);
+    if (bf) return streamOf(bf, frames[f]);
+  }
+
   var cap = null;
   try {
-    cap = await kino.browser.capture(target, {
-      match: "m3u8",
-      timeoutMs: CAP_MS_REST,
-      headers: embHeaders(ref),
-    });
+    cap = await kino.browser.capture(target, { match: "m3u8", timeoutMs: CAP_MS_REST });
   } catch (e) {
     return null;
   }
