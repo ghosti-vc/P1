@@ -171,33 +171,33 @@ async function vixResolve(kind, id, season, episode) {
   };
 }
 
-// ---------------- embeds ----------------
+// ---------------- fuentes ----------------
 
 const EMB_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
 
-const EMBEDS = [
+const ID_SOURCES = [
   { base: "https://unlimplay.com", movie: "/f/embed/movie/{id}", tv: "/f/embed/tv/{id}/{s}/{e}" },
   { base: "https://web.nxsha.app", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
   { base: "https://embed69.org", movie: "/f/{id}", tv: "/f/{id}/{s}/{e}" },
   { base: "https://movish.to", movie: "/player/movie/{id}", tv: "/player/tv/{id}/{s}/{e}" },
   { base: "https://vimeus.com", movie: "/e/{id}", tv: "/e/{id}/{s}/{e}" },
-  { base: "https://player.videasy.to", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
   { base: "https://vidfast.vc", movie: "/movie/{id}", tv: "/tv/{id}/{s}/{e}" },
   { base: "https://vaplayer.ru", movie: "/embed/va_src.php?path={id}", tv: "/embed/va_src.php?path={id}" },
-  { base: "https://lamovie.online", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
-  { base: "https://lamovie.org", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
-  { base: "https://pelispanda.org", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
-  { base: "https://allpeliculas.la", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://moviedays.lat", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
-  { base: "https://moviedays.top", movie: "/embed/movie/{id}", tv: "/embed/tv/{id}/{s}/{e}" },
-  { base: "https://lacartoons.com", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://manglarpelis.manglar.fun", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://animeav1.com", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://anime.vitaminagg.vip", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://www.anime-jl.net", movie: "/player/{id}", tv: "/player/{id}" },
-  { base: "https://tokianime.tv", movie: "/embed/{id}", tv: "/embed/{id}" },
-  { base: "https://www.doramasyt.com", movie: "/embed/{id}", tv: "/embed/{id}" },
+];
+
+const TITLE_SOURCES = [
+  { base: "https://tokianime.tv", search: "/api/catalog?pageSize=20&q={q}", prefix: "/watch/" },
+  { base: "https://animeav1.com", search: "/catalogo?search={q}", prefix: "/media/" },
+  { base: "https://www.anime-jl.net", search: "/animes?q={q}", prefix: "/anime/" },
+  { base: "https://lacartoons.com", search: "/?Titulo={q}", prefix: "/" },
+  { base: "https://www.doramasyt.com", search: "/buscar?q={q}", prefix: "/" },
+  { base: "https://manglarpelis.manglar.fun", search: "/?s={q}", prefix: "/" },
+  { base: "https://anime.vitaminagg.vip", search: "/?s={q}", prefix: "/" },
+  { base: "https://pelispanda.org", search: "/?s={q}", prefix: "/" },
+  { base: "https://lamovie.online", search: "/?s={q}", prefix: "/" },
+  { base: "https://allpeliculas.la", search: "/?s={q}", prefix: "/" },
+  { base: "https://moviedays.lat", search: "/?s={q}", prefix: "/" },
 ];
 
 function embHeaders(ref) {
@@ -210,23 +210,7 @@ function embHeaders(ref) {
   };
 }
 
-async function embedOne(cfg, kind, id, season, episode) {
-  var path = kind === "movie"
-    ? cfg.movie.replace("{id}", id)
-    : cfg.tv.replace("{id}", id).replace("{s}", season).replace("{e}", episode);
-
-  var ref = cfg.base + "/";
-  var cap = null;
-  try {
-    cap = await kino.browser.capture(cfg.base + path, {
-      match: "m3u8",
-      timeoutMs: 11000,
-      headers: embHeaders(ref),
-    });
-  } catch (e) {
-    return null;
-  }
-
+function pickMedia(cap) {
   var media = (cap && cap.media) || [];
   var best = null;
   for (var i = 0; i < media.length; i++) {
@@ -240,17 +224,103 @@ async function embedOne(cfg, kind, id, season, episode) {
     }
   }
   if (!best || !best.url) return null;
+  return best;
+}
 
+function streamOf(best, ref) {
   var headers = embHeaders(ref);
   if (best.headers) {
     for (var k in best.headers) if (best.headers[k]) headers[k] = best.headers[k];
   }
-
   return {
     url: best.url,
     mime: /\.m3u8/i.test(best.url) ? "application/vnd.apple.mpegurl" : "video/mp4",
     headers: headers,
   };
+}
+
+async function byId(cfg, kind, id, season, episode) {
+  var path = kind === "movie"
+    ? cfg.movie.replace("{id}", id)
+    : cfg.tv.replace("{id}", id).replace("{s}", season).replace("{e}", episode);
+  var ref = cfg.base + "/";
+  var cap = null;
+  try {
+    cap = await kino.browser.capture(cfg.base + path, {
+      match: "m3u8",
+      timeoutMs: 11000,
+      headers: embHeaders(ref),
+    });
+  } catch (e) {
+    return null;
+  }
+  var best = pickMedia(cap);
+  if (!best) return null;
+  return streamOf(best, ref);
+}
+
+function slugify(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[áàäâ]/g, "a")
+    .replace(/[éèëê]/g, "e")
+    .replace(/[íìïî]/g, "i")
+    .replace(/[óòöô]/g, "o")
+    .replace(/[úùüû]/g, "u")
+    .replace(/ñ/g, "n")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+async function byTitle(cfg, title) {
+  var slug = slugify(title);
+  if (!slug) return null;
+
+  var searchUrl = cfg.base + cfg.search.replace("{q}", encodeURIComponent(title));
+  var ref = cfg.base + "/";
+  var html = "";
+  try {
+    var r = await kino.fetch(searchUrl, { headers: embHeaders(ref), timeoutMs: 9000 });
+    if (!r.ok) return null;
+    html = await r.text();
+  } catch (e) {
+    return null;
+  }
+
+  var links = html.match(/href=["'][^"']+["']/gi) || [];
+  var target = null;
+  var loose = null;
+  for (var i = 0; i < links.length; i++) {
+    var href = links[i].replace(/^href=["']|["']$/g, "");
+    if (href.indexOf("http") !== 0) {
+      if (href.charAt(0) !== "/") continue;
+      href = cfg.base + href;
+    }
+    if (href.indexOf(cfg.base) !== 0) continue;
+    if (href.indexOf("?") > 0 && href.indexOf(cfg.search.split("?")[0]) === 0) {
+      if (!loose) loose = href;
+      continue;
+    }
+    var tail = href.slice(cfg.base.length).toLowerCase();
+    if (tail.indexOf(slug) >= 0) { target = href; break; }
+  }
+  if (!target) target = loose;
+  if (!target) return null;
+
+  var cap = null;
+  try {
+    cap = await kino.browser.capture(target, {
+      match: "m3u8",
+      timeoutMs: 11000,
+      headers: embHeaders(ref),
+    });
+  } catch (e) {
+    return null;
+  }
+  var best = pickMedia(cap);
+  if (!best) return null;
+  return streamOf(best, target);
 }
 
 function firstOf(tasks) {
@@ -281,15 +351,35 @@ function firstOf(tasks) {
   });
 }
 
-async function embedResolve(kind, id, season, episode) {
-  var waves = [EMBEDS.slice(0, 6), EMBEDS.slice(6, 12), EMBEDS.slice(12)];
+async function waveResolve(list, fn) {
+  var waves = [list.slice(0, 4), list.slice(4, 8), list.slice(8)];
   for (var w = 0; w < waves.length; w++) {
-    var tasks = waves[w].map(function (cfg) {
-      return embedOne(cfg, kind, id, season, episode);
-    });
-    var hit = await firstOf(tasks);
+    if (!waves[w].length) continue;
+    var hit = await firstOf(waves[w].map(fn));
     if (hit) return hit;
   }
+  return null;
+}
+
+async function sourceResolve(kind, id, season, episode) {
+  var byIdHit = await waveResolve(ID_SOURCES, function (cfg) {
+    return byId(cfg, kind, id, season, episode);
+  });
+  if (byIdHit) return byIdHit;
+
+  var title = "";
+  try {
+    var d = await tmdb(kind === "movie" ? "/movie/" + id : "/tv/" + id, { language: "es-CO" });
+    title = kind === "movie" ? d.title : d.name;
+  } catch (e) {}
+
+  if (title) {
+    var byTitleHit = await waveResolve(TITLE_SOURCES, function (cfg) {
+      return byTitle(cfg, title);
+    });
+    if (byTitleHit) return byTitleHit;
+  }
+
   return null;
 }
 
@@ -495,15 +585,15 @@ export async function resolve(ref) {
 
   var mm = r.match(/^m-(\d+)$/);
   if (mm) {
-    var emb = await embedResolve("movie", mm[1]);
-    if (emb) return emb;
+    var hit = await sourceResolve("movie", mm[1]);
+    if (hit) return hit;
     return vixResolve("movie", mm[1]);
   }
 
   var sm = r.match(/^s-(\d+)-(\d+)x(\d+)$/);
   if (sm) {
-    var emb2 = await embedResolve("tv", sm[1], sm[2], sm[3]);
-    if (emb2) return emb2;
+    var hit2 = await sourceResolve("tv", sm[1], sm[2], sm[3]);
+    if (hit2) return hit2;
     return vixResolve("tv", sm[1], sm[2], sm[3]);
   }
 
