@@ -1,5 +1,4 @@
 const BASE = "https://tv.aoneroom.com";
-const HOSTP = "tv.aoneroom.com";
 const SECRET = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O";
 const CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410";
 const PKG = "com.community.mbox.tv";
@@ -117,7 +116,7 @@ function clientInfo(s) {
     package_name: PKG, version_name: "1.1.9.0820.04", version_code: "50040018",
     os: "android", os_version: "13", device_id: s.did, gaid: s.gaid,
     brand: "samsung", model: "SM-G991B", system_language: "es",
-    net: "NETWORK_WIFI", region: "US", country_iso_code: "US",
+    net: "NETWORK_WIFI", region: "CO", country_iso_code: "CO",
     timezone: "America/Bogota", sp_code: "334030", "X-Play-Mode": "2"
   });
 }
@@ -144,7 +143,7 @@ async function call(method, path, params, body, s) {
     "x-tr-signature": ts + "|2|" + b64bytes(hmac(b64dec(SECRET), utf8(canon))),
     "x-tr-signature-method": "HMAC-MD5",
     "x-tr-devtype": "android",
-    "x-tr-region": "US",
+    "x-tr-region": "CO",
     "x-tr-meta-gaid": s.gaid,
     "X-Client-Info": clientInfo(s),
     "X-Play-Mode": "stream",
@@ -211,12 +210,12 @@ function genreOf(id, name) {
 
 async function row(s, tab) {
   const d = await call("GET", "/wefeed-tv-bff/home/operating",
-    { tabId: tab.id, page: "1", perPage: "24", host: HOSTP }, null, s);
+    { tabId: tab.id, page: "1", perPage: "30" }, null, s);
   const items = collect(d);
   if (!items.length) return null;
   return {
     id: "t" + tab.id, title: tab.name, ref: "t:" + tab.id,
-    items: items.slice(0, 24), genre: genreOf(tab.id, tab.name)
+    items: items.slice(0, 30), genre: genreOf(tab.id, tab.name)
   };
 }
 
@@ -245,7 +244,7 @@ export async function browse(ref, cursor) {
   if (!ref || !ref.startsWith("t:")) return { items: [] };
   const page = String(Number(cursor) || 1);
   const d = await call("GET", "/wefeed-tv-bff/home/operating",
-    { tabId: ref.slice(2), page: page, perPage: "24", host: HOSTP }, null, s);
+    { tabId: ref.slice(2), page: page, perPage: "30" }, null, s);
   const items = collect(d);
   return { items: items, nextCursor: items.length ? String(Number(page) + 1) : undefined };
 }
@@ -255,11 +254,11 @@ export async function search(q) {
   const kw = String(q.q || "").trim();
   if (!kw) return [];
   let d = await call("GET", "/wefeed-tv-bff/search/result",
-    { keyword: kw, page: "1", perPage: "24", subjectType: "0", host: HOSTP }, null, s);
+    { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
   let out = (d.items || []).map(item).filter((x) => x.title && x.id);
   if (!out.length) {
     d = await call("GET", "/wefeed-tv-bff/search/everyone",
-      { keyword: kw, host: HOSTP }, null, s);
+      { keyword: kw }, null, s);
     out = (d.items || []).map(item).filter((x) => x.title && x.id);
   }
   return out;
@@ -278,7 +277,7 @@ export async function episodes(ref) {
   const s = await boot();
   const id = String(ref).replace(/^[ms]:/, "").split(":")[0];
   const det = await call("GET", "/wefeed-tv-bff/subject/get",
-    { subjectId: id, host: HOSTP }, null, s);
+    { subjectId: id }, null, s);
   const serie = { ref: "m:" + id, title: String(det.title || "Sin título") };
   if (Number(det.subjectType) !== 2) {
     return {
@@ -287,7 +286,7 @@ export async function episodes(ref) {
     };
   }
   const sea = await call("GET", "/wefeed-tv-bff/subject/season-info",
-    { subjectId: id, host: HOSTP }, null, s);
+    { subjectId: id }, null, s);
   const episodes = [];
   for (const sn of sea.seasons || []) {
     const se = Number(sn.se || 1);
@@ -310,20 +309,20 @@ export async function resolve(ref) {
   const parts = String(ref).replace(/^[ms]:/, "").split(":");
   const id = parts[0];
   const det = await call("GET", "/wefeed-tv-bff/subject/get",
-    { subjectId: id, host: HOSTP }, null, s);
+    { subjectId: id }, null, s);
   let se = parts[1] || "0";
   let ep = parts[2] || "0";
   if (Number(det.subjectType) === 2 && (!parts[1] || !parts[2])) {
     try {
       const sea = await call("GET", "/wefeed-tv-bff/subject/season-info",
-        { subjectId: id, host: HOSTP }, null, s);
+        { subjectId: id }, null, s);
       const first = (sea.seasons || [])[0];
       if (first) se = String(first.se || 1);
       ep = "1";
     } catch (e) {}
   }
   const p = await call("GET", "/wefeed-tv-bff/subject/play-info/v2",
-    { subjectId: id, se: se, ep: ep, vipLevel: "2", host: HOSTP }, null, s);
+    { subjectId: id, se: se, ep: ep, vipLevel: "2" }, null, s);
   const r = pickStream(p);
   const url = r && (r.url || r);
   if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
