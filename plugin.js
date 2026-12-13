@@ -223,31 +223,58 @@ export async function search(q) {
   if (!kw) return [];
   let d = await call("GET", "/wefeed-tv-bff/search/result",
     { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
-  let out = (d.items || []).map(item).filter((x) => x.title);
+  let out = (d.items || []).map(item).filter((x) => x.title && x.id);
   if (!out.length) {
     d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: kw }, null, s);
-    out = (d.items || []).map(item).filter((x) => x.title);
+    out = (d.items || []).map(item).filter((x) => x.title && x.id);
+  }
+  return out;
+}
+
+function pickStream(p) {
+  const list = p.streams || p.resources || [];
+  const mp4 = list.find((x) => {
+    const u = String((x && x.url) || x || "");
+    return String((x && x.format) || "").toUpperCase() === "MP4" || /\.mp4(\?|$)/i.test(u);
+  });
+  return mp4 || list[0];
+}
+
+export async function episodes(ref) {
+  const s = await boot();
+  const id = String(ref).replace(/^[ms]:/, "").split(":")[0];
+  const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
+  const out = [];
+  for (const sn of sea.seasons || []) {
+    const se = Number(sn.se || 1);
+    const max = Number(sn.maxEp || 0);
+    for (let ep = 1; ep <= max; ep++) {
+      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep, season: se, episode: ep });
+    }
   }
   return out;
 }
 
 export async function resolve(ref) {
   const s = await boot();
-  const id = String(ref).replace(/^[ms]:/, "").split(":")[0];
+  const parts = String(ref).replace(/^[ms]:/, "").split(":");
+  const id = parts[0];
   const det = await call("GET", "/wefeed-tv-bff/subject/get", { subjectId: id }, null, s);
-  let se = "0", ep = "0";
-  if (Number(det.subjectType) === 2) {
+  let se = parts[1] || "0";
+  let ep = parts[2] || "0";
+  if (Number(det.subjectType) === 2 && (!parts[1] || !parts[2])) {
     try {
       const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
       const first = (sea.seasons || [])[0];
-      const e0 = first && (first.episodes || [])[0];
-      if (first) se = String(first.seasonNumber ?? first.se ?? 1);
-      if (e0) ep = String(e0.episodeNumber ?? e0.ep ?? 1);
+      if (first) se = String(first.se || 1);
+      ep = "1";
     } catch (e) {}
   }
   const p = await call("GET", "/wefeed-tv-bff/subject/play-info/v2",
     { subjectId: id, se: se, ep: ep, vipLevel: "2" }, null, s);
-  const r = (p.resources || [])[0];
-  if (!r || !r.url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
-  return { url: r.url, mime: "video/mp4" };
+  const r = pickStream(p);
+  const url = r && (r.url || r);
+  if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
+  const mime = /\.mpd(\?|$)/i.test(url) ? "application/dash+xml" : "video/mp4";
+  return { url: url, mime: mime };
 }
