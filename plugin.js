@@ -249,7 +249,7 @@ export async function episodes(ref) {
     const se = Number(sn.se || 1);
     const max = Number(sn.maxEp || 0);
     for (let ep = 1; ep <= max; ep++) {
-      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep, season: se, episode: ep });
+      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep });
     }
   }
   return out;
@@ -276,5 +276,6 @@ export async function resolve(ref) {
   const url = r && (r.url || r);
   if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
   const mime = /\.mpd(\?|$)/i.test(url) ? "application/dash+xml" : "video/mp4";
-  return { url: url, mime: mime };
+  const headers = r && r.signCookie ? { Cookie: r.signCookie } : undefined;
+  return { url: url, mime: mime, headers: headers };
 }
