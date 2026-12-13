@@ -114,9 +114,9 @@ async function state() {
 
 function clientInfo(s) {
   return JSON.stringify({
-    package_name: PKG, version_name: "1.1.11.0915", version_code: "50040115",
-    os: "android", os_version: "12", device_id: s.did, gaid: s.gaid,
-    brand: "samsung", model: "SM-G970U1", system_language: "es",
+    package_name: PKG, version_name: "1.1.9.0820.04", version_code: "50040018",
+    os: "android", os_version: "13", device_id: s.did, gaid: s.gaid,
+    brand: "samsung", model: "SM-G991B", system_language: "es",
     net: "NETWORK_WIFI", region: "US", country_iso_code: "US",
     timezone: "America/Bogota", sp_code: "334030", "X-Play-Mode": "2"
   });
@@ -137,7 +137,7 @@ async function call(method, path, params, body, s) {
   const h = {
     "Accept": "application/json",
     "Content-Type": "application/json;charset=UTF-8",
-    "User-Agent": PKG + "/50040115 (Linux; U; Android 12; es_CO; SM-G970U1; Build/SP1A.210812.016; Cronet/135.0.7012.3)",
+    "User-Agent": PKG + "/50040018 (Linux; U; Android 13; es_CO; SM-G991B; Build/TQ2A.230405.003; Cronet/135.0.7012.3)",
     "X-M-Version": "4.0.02",
     "X-Client-Build": stamp + "." + md5hex(CERT + "oneroom" + stamp),
     "X-Client-Token": ts + "," + md5hex(ts.split("").reverse().join("")),
@@ -202,19 +202,23 @@ function collect(d) {
   return out;
 }
 
+const TABS = [["MOVIE", "Películas", "peliculas"], ["TV", "Series", "series"],
+              ["ANIMATION", "Animación", "anime"]];
+
 export async function home() {
   const s = await boot();
-  const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
   const rows = [];
-  for (const t of (tabs.tabs || []).slice(0, 4)) {
-    const d = await call("GET", "/wefeed-tv-bff/home/operating",
-      { tabId: String(t.tabId), page: "1", perPage: "20", host: HOSTP }, null, s);
+  for (const t of TABS) {
+    let d;
+    try {
+      d = await call("GET", "/wefeed-tv-bff/home/operating",
+        { tabId: t[0], page: "1", perPage: "24", host: HOSTP }, null, s);
+    } catch (e) { continue; }
     const items = collect(d);
     if (!items.length) continue;
     rows.push({
-      id: "t" + t.tabId, title: String(t.name || t.tabId), ref: "t:" + t.tabId,
-      items: items.slice(0, 24),
-      genre: t.tabId === "MOVIE" ? "peliculas" : t.tabId === "TV" ? "series" : "anime"
+      id: "t" + t[0], title: t[1], ref: "t:" + t[0],
+      items: items.slice(0, 24), genre: t[2]
     });
   }
   if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió catálogo");
