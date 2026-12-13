@@ -24,59 +24,76 @@ function md5(b) {
       else if (j < 32) { f = (d & bb) | (~d & c); g = (5 * j + 1) % 16; }
       else if (j < 48) { f = bb ^ c ^ d; g = (3 * j + 5) % 16; }
       else { f = c ^ (bb | ~d); g = (7 * j) % 16; }
-      const t = d; d = c; c = bb;
+      const t = d;
+      d = c;
+      c = bb;
       const x = (a + f + K[j] + w[i + g]) | 0;
       bb = (bb + ((x << S[j]) | (x >>> (32 - S[j])))) | 0;
       a = t;
     }
-    a = (a + oa) | 0; bb = (bb + ob) | 0; c = (c + oc) | 0; d = (d + od) | 0;
+    a = (a + oa) | 0;
+    bb = (bb + ob) | 0;
+    c = (c + oc) | 0;
+    d = (d + od) | 0;
   }
   const out = [];
-  [a, bb, c, d].forEach((v) => { for (let i = 0; i < 4; i++) out.push((v >> (i * 8)) & 255); });
+  for (const v of [a, bb, c, d]) for (let i = 0; i < 4; i++) out.push((v >> (i * 8)) & 255);
   return out;
 }
 
-const utf8 = (s) => {
-  const o = [];
+function utf8(s) {
+  const out = [];
   for (let i = 0; i < s.length; i++) {
     let c = s.charCodeAt(i);
-    if (c < 128) o.push(c);
-    else if (c < 2048) { o.push(192 | (c >> 6), 128 | (c & 63)); }
-    else { o.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63)); }
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+    else if (c < 0xd800 || c >= 0xe000) {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    } else {
+      i++;
+      const d = s.charCodeAt(i);
+      const u = 0x10000 + ((c & 0x3ff) << 10) + (d & 0x3ff);
+      out.push(0xf0 | (u >> 18), 0x80 | ((u >> 12) & 63),
+               0x80 | ((u >> 6) & 63), 0x80 | (u & 63));
+    }
   }
-  return o;
-};
-const hex = (b) => b.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
+  return out;
+}
+
+function hex(b) {
+  let s = "";
+  for (const v of b) s += (v < 16 ? "0" : "") + v.toString(16);
+  return s;
+}
+
 const md5hex = (s) => hex(md5(utf8(s)));
 
+const AB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function b64bytes(b) {
-  const AB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   let o = "";
   for (let i = 0; i < b.length; i += 3) {
-    const x = b[i], y = b[i + 1], z = b[i + 2];
-    o += AB[x >> 2] + AB[((x & 3) << 4) | ((y || 0) >> 4)];
-    o += y === undefined ? "=" : AB[((y & 15) << 2) | ((z || 0) >> 6)];
-    o += z === undefined ? "=" : AB[z & 63];
+    const a = b[i], c = b[i + 1], d = b[i + 2];
+    o += AB[a >> 2] + AB[((a & 3) << 4) | ((c || 0) >> 4)];
+    o += c === undefined ? "=" : AB[((c & 15) << 2) | ((d || 0) >> 6)];
+    o += d === undefined ? "=" : AB[d & 63];
   }
   return o;
 }
 
 function b64dec(s) {
-  const AB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const o = [];
-  let buf = 0, bits = 0;
-  for (const ch of String(s).replace(/=+$/, "")) {
-    const v = AB.indexOf(ch);
-    if (v < 0) continue;
-    buf = (buf << 6) | v; bits += 6;
-    if (bits >= 8) { bits -= 8; o.push((buf >> bits) & 255); }
+  const t = String(s).replace(/[^A-Za-z0-9+/]/g, "");
+  const out = [];
+  for (let i = 0; i < t.length; i += 4) {
+    const n = (AB.indexOf(t[i]) << 18) | (AB.indexOf(t[i + 1]) << 12) |
+              ((AB.indexOf(t[i + 2]) & 63) << 6) | (AB.indexOf(t[i + 3]) & 63);
+    out.push((n >> 16) & 255);
+    if (t[i + 2] !== undefined) out.push((n >> 8) & 255);
+    if (t[i + 3] !== undefined) out.push(n & 255);
   }
-  return o;
+  return out;
 }
 
-function hmac(key, msg) {
-  const k = key.length > 64 ? md5(key) : key.slice();
-  while (k.length < 64) k.push(0);
+function hmac(k, msg) {
   const inner = [], outer = [];
   for (let i = 0; i < 64; i++) { inner.push(k[i] ^ 0x36); outer.push(k[i] ^ 0x5c); }
   return md5(outer.concat(md5(inner.concat(msg))));
@@ -89,7 +106,7 @@ async function state() {
   let s = await kino.storage.get("mb");
   try { s = s && typeof s === "string" ? JSON.parse(s) : s; } catch (e) { s = null; }
   if (!s || !s.did) {
-    s = { did: rnd(32), gaid: rnd(32) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(12), token: "", v: 2 };
+    s = { did: rnd(32), gaid: rnd(32) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(12), token: "" };
     await kino.storage.set("mb", JSON.stringify(s));
   }
   return s;
@@ -97,12 +114,11 @@ async function state() {
 
 function clientInfo(s) {
   return JSON.stringify({
-    package_name: PKG, version_name: "1.1.11.0915", version_code: 50040017,
-    os: "android", os_version: "12", install_ch: "google-play", device_id: s.did,
-    install_store: "gp", gaid: s.gaid, brand: "samsung", model: "SM-G970U1",
-    system_language: "es", net: "NETWORK_WIFI", timezone: "America/Matamoros",
-    sp_code: "334030", "X-Play-Mode": "stream", "X-Idle-Data": "1",
-    "X-Family-Mode": "0", country_iso_code: "US"
+    package_name: PKG, version_name: "1.1.11.0915", version_code: "50040115",
+    os: "android", os_version: "12", device_id: s.did, gaid: s.gaid,
+    brand: "samsung", model: "SM-G970U1", system_language: "es",
+    net: "NETWORK_WIFI", region: "US", country_iso_code: "US",
+    timezone: "America/Bogota", sp_code: "334030", "X-Play-Mode": "2"
   });
 }
 
@@ -121,19 +137,20 @@ async function call(method, path, params, body, s) {
   const h = {
     "Accept": "application/json",
     "Content-Type": "application/json;charset=UTF-8",
-    "User-Agent": PKG + "/50040017 (Linux; U; Android 12; es_US; SM-G970U1; Build/SP1A.210812.016; Cronet/159.0.7800.0)",
+    "User-Agent": PKG + "/50040115 (Linux; U; Android 12; es_CO; SM-G970U1; Build/SP1A.210812.016; Cronet/135.0.7012.3)",
     "X-M-Version": "4.0.02",
     "X-Client-Build": stamp + "." + md5hex(CERT + "oneroom" + stamp),
     "X-Client-Token": ts + "," + md5hex(ts.split("").reverse().join("")),
     "x-tr-signature": ts + "|2|" + b64bytes(hmac(b64dec(SECRET), utf8(canon))),
-    "X-Play-Mode": "stream",
-    "X-Idle-Data": "1",
-    "X-Family-Mode": "0",
-    "X-Client-Status": "1",
-    "x-vip": "1",
-    "x-vip-level": "2",
-    "multiple_base_url": HOSTP,
+    "x-tr-signature-method": "HMAC-MD5",
+    "x-tr-devtype": "android",
+    "x-tr-region": "US",
+    "x-tr-meta-gaid": s.gaid,
     "X-Client-Info": clientInfo(s),
+    "X-Play-Mode": "stream",
+    "X-Family-Mode": "0",
+    "X-Forwarded-For": "103.241." + (1 + Math.floor(Math.random() * 250)) +
+      "." + (1 + Math.floor(Math.random() * 250))
   };
   if (s.token) h["Authorization"] = "Bearer " + s.token;
   const r = await kino.fetch(BASE + resource, {
@@ -151,9 +168,9 @@ async function call(method, path, params, body, s) {
 
 async function boot() {
   const s = await state();
-  if (!s.token || s.v !== 2) {
+  if (!s.token) {
     const d = await call("POST", "/wefeed-tv-bff/user/visitor-login", null, "{}", s);
-    s.token = d.token; s.v = 2;
+    s.token = d.token;
     await kino.storage.set("mb", JSON.stringify(s));
   }
   return s;
@@ -172,7 +189,7 @@ function item(v) {
     poster: (v.cover && (v.cover.url || v.cover)) || undefined,
     genres: String(v.genre || "").split(/[,，]/).map((x) => x.trim())
       .filter(Boolean).slice(0, 3),
-    rating: Number(v.imdbRatingValue || v.score) > 0 ? Number(v.imdbRatingValue || v.score) : undefined,
+    rating: Number(v.score) > 0 ? Number(v.score) : undefined,
     duration: v.duration ? Number(v.duration) : undefined
   };
 }
@@ -190,9 +207,8 @@ export async function home() {
   const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
   const rows = [];
   for (const t of (tabs.tabs || []).slice(0, 4)) {
-    const p = { page: "1", perPage: "30" };
-    if (t.tabId !== "HOME") p.tabId = String(t.tabId);
-    const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
+    const d = await call("GET", "/wefeed-tv-bff/home/operating",
+      { tabId: String(t.tabId), page: "1", perPage: "20", host: HOSTP }, null, s);
     const items = collect(d);
     if (!items.length) continue;
     rows.push({
@@ -209,10 +225,8 @@ export async function browse(ref, cursor) {
   const s = await boot();
   if (!ref || !ref.startsWith("t:")) return { items: [] };
   const page = String(Number(cursor) || 1);
-  const tab = ref.slice(2);
-  const p = { page: page, perPage: "24" };
-  if (tab !== "HOME") p.tabId = tab;
-  const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
+  const d = await call("GET", "/wefeed-tv-bff/home/operating",
+    { tabId: ref.slice(2), page: page, perPage: "24", host: HOSTP }, null, s);
   const items = collect(d);
   return { items: items, nextCursor: items.length ? String(Number(page) + 1) : undefined };
 }
@@ -222,11 +236,12 @@ export async function search(q) {
   const kw = String(q.q || "").trim();
   if (!kw) return [];
   let d = await call("GET", "/wefeed-tv-bff/search/result",
-    { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
-  let out = (d.items || []).map(item).filter((x) => x.title);
+    { keyword: kw, page: "1", perPage: "24", subjectType: "0", host: HOSTP }, null, s);
+  let out = (d.items || []).map(item).filter((x) => x.title && x.id);
   if (!out.length) {
-    d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: kw }, null, s);
-    out = (d.items || []).map(item).filter((x) => x.title);
+    d = await call("GET", "/wefeed-tv-bff/search/everyone",
+      { keyword: kw, host: HOSTP }, null, s);
+    out = (d.items || []).map(item).filter((x) => x.title && x.id);
   }
   return out;
 }
@@ -243,35 +258,53 @@ function pickStream(p) {
 export async function episodes(ref) {
   const s = await boot();
   const id = String(ref).replace(/^[ms]:/, "").split(":")[0];
-  const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
-  const out = [];
+  const det = await call("GET", "/wefeed-tv-bff/subject/get",
+    { subjectId: id, host: HOSTP }, null, s);
+  const serie = { ref: "m:" + id, title: String(det.title || "Sin título") };
+  if (Number(det.subjectType) !== 2) {
+    return {
+      series: serie,
+      episodes: [{ season: 1, number: 1, ref: "m:" + id + ":0:0", title: "Película" }]
+    };
+  }
+  const sea = await call("GET", "/wefeed-tv-bff/subject/season-info",
+    { subjectId: id, host: HOSTP }, null, s);
+  const episodes = [];
   for (const sn of sea.seasons || []) {
     const se = Number(sn.se || 1);
-    const max = Number(sn.maxEp || 0);
+    const max = Math.min(Number(sn.maxEp || 0), 99999);
     for (let ep = 1; ep <= max; ep++) {
-      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep });
+      episodes.push({
+        season: se, number: ep, ref: "m:" + id + ":" + se + ":" + ep,
+        title: "T" + se + " E" + ep
+      });
     }
   }
-  return JSON.stringify(out);
+  if (!episodes.length) {
+    episodes.push({ season: 1, number: 1, ref: "m:" + id + ":1:1", title: "T1 E1" });
+  }
+  return { series: serie, episodes: episodes };
 }
 
 export async function resolve(ref) {
   const s = await boot();
   const parts = String(ref).replace(/^[ms]:/, "").split(":");
   const id = parts[0];
-  const det = await call("GET", "/wefeed-tv-bff/subject/get", { subjectId: id }, null, s);
+  const det = await call("GET", "/wefeed-tv-bff/subject/get",
+    { subjectId: id, host: HOSTP }, null, s);
   let se = parts[1] || "0";
   let ep = parts[2] || "0";
   if (Number(det.subjectType) === 2 && (!parts[1] || !parts[2])) {
     try {
-      const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
+      const sea = await call("GET", "/wefeed-tv-bff/subject/season-info",
+        { subjectId: id, host: HOSTP }, null, s);
       const first = (sea.seasons || [])[0];
       if (first) se = String(first.se || 1);
       ep = "1";
     } catch (e) {}
   }
   const p = await call("GET", "/wefeed-tv-bff/subject/play-info/v2",
-    { subjectId: id, se: se, ep: ep, vipLevel: "2" }, null, s);
+    { subjectId: id, se: se, ep: ep, vipLevel: "2", host: HOSTP }, null, s);
   const r = pickStream(p);
   const url = r && (r.url || r);
   if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
