@@ -223,10 +223,10 @@ export async function search(q) {
   if (!kw) return [];
   let d = await call("GET", "/wefeed-tv-bff/search/result",
     { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
-  let out = (d.items || []).map(item).filter((x) => x.title && x.id);
+  let out = (d.items || []).map(item).filter((x) => x.title);
   if (!out.length) {
     d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: kw }, null, s);
-    out = (d.items || []).map(item).filter((x) => x.title && x.id);
+    out = (d.items || []).map(item).filter((x) => x.title);
   }
   return out;
 }
@@ -252,7 +252,7 @@ export async function episodes(ref) {
       out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep });
     }
   }
-  return out;
+  return JSON.stringify(out);
 }
 
 export async function resolve(ref) {
