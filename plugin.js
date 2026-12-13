@@ -195,9 +195,19 @@ function item(v) {
 
 function collect(d) {
   const out = [];
+  const push = (arr) => {
+    for (const s of arr || []) if (s && (s.subjectId || s.id)) out.push(item(s));
+  };
   for (const blk of d.items || []) {
-    for (const s of blk.subjects || []) if (s && s.subjectId) out.push(item(s));
+    push(blk.subjects);
+    push(blk.subjectList);
+    push(blk.list);
+    push(blk.items);
+    push(blk.data);
+    push(blk.records);
   }
+  push(d.subjects);
+  push(d.subjectList);
   return out;
 }
 
@@ -208,34 +218,30 @@ function genreOf(id, name) {
   return "peliculas";
 }
 
-async function row(s, tab) {
-  const d = await call("GET", "/wefeed-tv-bff/home/operating",
-    { tabId: tab.id, page: "1", perPage: "30" }, null, s);
-  const items = collect(d);
-  if (!items.length) return null;
-  return {
-    id: "t" + tab.id, title: tab.name, ref: "t:" + tab.id,
-    items: items.slice(0, 30), genre: genreOf(tab.id, tab.name)
-  };
-}
-
 export async function home() {
   const s = await boot();
   const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
-  const list = (tabs.tabs || [])
-    .map((t) => ({ id: String(t.tabId || ""), name: String(t.name || t.tabId || "") }))
-    .filter((t) => t.id);
   const rows = [];
-  for (const t of list) {
-    if (/inicio|home/i.test(t.name)) continue;
-    try { const r = await row(s, t); if (r) rows.push(r); } catch (e) {}
-  }
-  if (!rows.length) {
-    for (const t of list) {
-      try { const r = await row(s, t); if (r) rows.push(r); } catch (e) {}
+  for (const t of tabs.tabs || []) {
+    const id = String(t.tabId || "");
+    const name = String(t.name || id);
+    let d = {}, info = "";
+    try {
+      d = await call("GET", "/wefeed-tv-bff/home/operating",
+        { tabId: id, page: "1", perPage: "30" }, null, s);
+      const blk = (d.items || [])[0] || {};
+      info = "b" + (d.items || []).length + "[" + Object.keys(blk).join("|") + "]";
+    } catch (e) {
+      info = "err:" + (e && e.message ? String(e.message).slice(0, 40) : "?");
     }
+    const items = collect(d);
+    rows.push({
+      id: "t" + id, ref: "t:" + id, items: items.slice(0, 30),
+      title: name + " · " + items.length + " · " + info,
+      genre: genreOf(id, name)
+    });
   }
-  if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió catálogo");
+  if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió pestañas");
   return rows;
 }
 
