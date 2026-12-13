@@ -202,24 +202,39 @@ function collect(d) {
   return out;
 }
 
-const TABS = [["MOVIE", "Películas", "peliculas"], ["TV", "Series", "series"],
-              ["ANIMATION", "Animación", "anime"]];
+function genreOf(id, name) {
+  const t = (String(id) + " " + String(name)).toLowerCase();
+  if (/serie|series|tv|show|drama/.test(t)) return "series";
+  if (/anime|animaci|kids|infantil/.test(t)) return "anime";
+  return "peliculas";
+}
+
+async function row(s, tab) {
+  const d = await call("GET", "/wefeed-tv-bff/home/operating",
+    { tabId: tab.id, page: "1", perPage: "24", host: HOSTP }, null, s);
+  const items = collect(d);
+  if (!items.length) return null;
+  return {
+    id: "t" + tab.id, title: tab.name, ref: "t:" + tab.id,
+    items: items.slice(0, 24), genre: genreOf(tab.id, tab.name)
+  };
+}
 
 export async function home() {
   const s = await boot();
+  const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
+  const list = (tabs.tabs || [])
+    .map((t) => ({ id: String(t.tabId || ""), name: String(t.name || t.tabId || "") }))
+    .filter((t) => t.id);
   const rows = [];
-  for (const t of TABS) {
-    let d;
-    try {
-      d = await call("GET", "/wefeed-tv-bff/home/operating",
-        { tabId: t[0], page: "1", perPage: "24", host: HOSTP }, null, s);
-    } catch (e) { continue; }
-    const items = collect(d);
-    if (!items.length) continue;
-    rows.push({
-      id: "t" + t[0], title: t[1], ref: "t:" + t[0],
-      items: items.slice(0, 24), genre: t[2]
-    });
+  for (const t of list) {
+    if (/inicio|home/i.test(t.name)) continue;
+    try { const r = await row(s, t); if (r) rows.push(r); } catch (e) {}
+  }
+  if (!rows.length) {
+    for (const t of list) {
+      try { const r = await row(s, t); if (r) rows.push(r); } catch (e) {}
+    }
   }
   if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió catálogo");
   return rows;
