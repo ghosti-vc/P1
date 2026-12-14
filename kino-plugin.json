@@ -1,8 +1,7 @@
-
 {
   "id": "movievn",
   "name": "MovieVN",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": 2,
   "entry": "plugin.js",
   "description": "Películas, series y cortos de MovieVN, con textos en español.",
