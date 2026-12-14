@@ -122,6 +122,7 @@ export async function home() {
     const mods = await call("/api/channel/get_info", { channel_id: String(c.id) });
     const items = [];
     walk(mods, items);
+    try { kino.log("canal " + c.id + " " + String(c.channel_name) + " tipo=" + (Array.isArray(mods) ? "lista" + mods.length : typeof mods) + " items=" + items.length); } catch (e) {}
     if (!items.length) continue;
     const g = Number(c.vod_type_id);
     rows.push({
@@ -132,6 +133,7 @@ export async function home() {
   }
   const cortos = await call("/api/vod_short/list", {});
   const cs = cortos.map((x) => item(x, true)).filter((x) => x.title);
+  try { kino.log("canales=" + chans.length + " cortos=" + cortos.length + " filas=" + rows.length); } catch (e) {}
   if (cs.length) rows.push({ id: "cortos", title: "Cortos", ref: "shorts", items: cs.slice(0, 24), genre: "otros" });
   return rows;
 }
@@ -223,6 +225,10 @@ export async function resolve(ref) {
                col.find((x) => x && x.is_selected === 1) || col[0] || {};
   const u = pick.vod_url || findUrl(r2);
   if (!u) throw kino.error("unavailable", "MovieVN no entregó el enlace");
+  try { kino.log("enlace " + u.replace(/^(https?:\/\/[^\/]+).*?(\.[a-z0-9]{2,5})?(\?.*)?$/i, "$1$2")); } catch (e) {}
+  if (/^https:\/\//i.test(u)) {
+    return { url: u, mime: /\.mp4(\?|$)/i.test(u) ? "video/mp4" : "application/vnd.apple.mpegurl" };
+  }
   return { url: "http://localtest.me:" + hit.p + "/resource.m3u8?src=" + b64(u),
     mime: "application/vnd.apple.mpegurl" };
 }
