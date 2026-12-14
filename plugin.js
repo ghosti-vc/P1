@@ -1,4 +1,3 @@
-cat > ~/mv/movievn/plugin.js <<'JS'
 const BASE = "https://movievn.z3azky.com";
 const SALT = "47Q8tBqO4YqrMHf4";
 const KEY = "0123456789123456";
