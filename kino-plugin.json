@@ -1,11 +1,15 @@
+
 {
-  "id": "movieboxtv",
-  "name": "MovieBox TV",
-  "version": "0.4.7",
+  "id": "movievn",
+  "name": "MovieVN",
+  "version": "0.2.0",
   "apiVersion": 2,
   "entry": "plugin.js",
-  "description": "Películas, series y animación de MovieBox TV, con textos en español.",
-  "hosts": ["tv.aoneroom.com", "api7.aoneroom.com", "api8.aoneroom.com",
-            "bcdnt.hakunaymatata.com", "pbcdn.aoneroom.com"],
+  "description": "Películas, series y cortos de MovieVN, con textos en español.",
+  "hosts": [
+    { "host": "localtest.me", "insecureHttp": true },
+    "movievn.z3azky.com", "79db2.j5t2n.com", "79db3.j5t2n.com",
+    "79db5.j5t2n.com", "79db6.j5t2n.com", "79e2b.j5t2n.com", "79e2c.j5t2n.com"
+  ],
   "capabilities": ["search", "home", "browse", "resolve", "episodes"]
 }
