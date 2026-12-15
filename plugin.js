@@ -1,7 +1,10 @@
+
 const BASE = "https://movievn.z3azky.com";
 const SALT = "47Q8tBqO4YqrMHf4";
 const KEY = "0123456789123456";
 const IV = "2015030120123456";
+const BADCI = "00b5f05c40b4f1d91dbc9b3fd8a059ef";
+const UA = "okhttp/3.12.0";
 
 const rnd = (n) => Array.from({ length: n }, () =>
   "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
@@ -27,6 +30,16 @@ function b64(s) {
     o += AB[a >> 2] + AB[((a & 3) << 4) | ((b || 0) >> 4)];
     o += isNaN(b) ? "=" : AB[((b & 15) << 2) | ((c || 0) >> 6)];
     o += isNaN(c) ? "=" : AB[c & 63];
+  }
+  return o;
+}
+function d64(s) {
+  const t = String(s).replace(/[^A-Za-z0-9+/]/g, "");
+  let o = "", buf = 0, bits = 0;
+  for (let i = 0; i < t.length; i++) {
+    buf = (buf << 6) | AB.indexOf(t[i]);
+    bits += 6;
+    if (bits >= 8) { bits -= 8; o += String.fromCharCode((buf >> bits) & 255); }
   }
   return o;
 }
@@ -78,6 +91,90 @@ async function boot() {
   return d;
 }
 
+/* ---------- CDN: firma y playlist ---------- */
+
+const PC = new Map();
+
+function md5hex(s) {
+  return kino.crypto.hash("md5", s, { outputEncoding: "hex" }).toLowerCase();
+}
+function pad10(n) {
+  let h = n.toString(16);
+  while (h.length < 10) h = "0" + h;
+  return h;
+}
+function signPath(path) {
+  const wst = pad10(Math.floor(Date.now() / 1000));
+  return { wst: wst, sec: md5hex(BADCI + path + wst) };
+}
+function splitUrl(u) {
+  const m = /^(https?):\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?/.exec(String(u));
+  if (!m) return null;
+  return { host: m[2], path: m[3] || "/", query: m[4] || "" };
+}
+function makeHandle(host, path) { return b64(host + "\n" + path); }
+function parseHandle(h) {
+  const raw = d64(h);
+  const i = raw.indexOf("\n");
+  return { host: raw.slice(0, i), path: raw.slice(i + 1) };
+}
+function signUri(line, host, dir) {
+  return line.replace(/URI="([^"]+)"/, (m, u) => {
+    const p = u.replace(/^https?:\/\/[^\/]+/, "");
+    const full = p.charAt(0) === "/" ? p : dir + p;
+    const w = signPath(full);
+    return 'URI="https://' + host + full + "?wsSecret=" + w.sec + "&wsTime=" + w.wst + '"';
+  });
+}
+async function buildPlaylist(host, path) {
+  const w = signPath(path);
+  const r = await kino.fetch(
+    "https://" + host + path + "?wsSecret=" + w.sec + "&wsTime=" + w.wst,
+    { method: "GET", headers: { "User-Agent": UA } });
+  if (!r.ok) throw kino.error("unavailable", "CDN " + r.status);
+  const txt = await r.text();
+  const dir = path.slice(0, path.lastIndexOf("/") + 1);
+  const out = [];
+  for (let ln of txt.split("\n")) {
+    ln = ln.replace(/\r$/, "");
+    if (!ln) { out.push(""); continue; }
+    if (ln.charAt(0) === "#") { out.push(signUri(ln, host, dir)); continue; }
+    const q = ln.indexOf("?");
+    const seg = q < 0 ? ln : ln.slice(0, q);
+    const qs = q < 0 ? "" : ln.slice(q + 1);
+    const p2 = /^https?:\/\//.test(seg)
+      ? seg.replace(/^https?:\/\/[^\/]+/, "") : dir + seg;
+    const w2 = signPath(p2);
+    out.push("https://" + host + p2 + "?" + (qs ? qs + "&" : "") +
+      "wsSecret=" + w2.sec + "&wsTime=" + w2.wst);
+  }
+  return out.join("\n");
+}
+
+export async function read(a, b, c) {
+  let h, off, len;
+  if (typeof a === "string") { h = a; off = b; len = c; }
+  else {
+    h = a && a.handle;
+    off = a && (a.offset !== undefined ? a.offset : a.start);
+    len = a && (a.length !== undefined ? a.length : a.count);
+  }
+  off = Number(off) || 0;
+  len = Number(len) || 0;
+  const ph = parseHandle(h);
+  let body = PC.get(h);
+  if (body === undefined) {
+    body = await buildPlaylist(ph.host, ph.path);
+    PC.set(h, body);
+    if (PC.size > 8) PC.delete(PC.keys().next().value);
+  }
+  const n = Math.min(len, body.length - off);
+  if (n <= 0) return { bytes: "" };
+  return { bytes: b64(body.slice(off, off + n)) };
+}
+
+/* ---------- catálogo ---------- */
+
 function item(v, short) {
   const id = String(v.vod_id || v.id);
   const serie = Number(v.type_pid) === 2 || Number(v.vod_total) > 1;
@@ -122,7 +219,6 @@ export async function home() {
     const mods = await call("/api/channel/get_info", { channel_id: String(c.id) });
     const items = [];
     walk(mods, items);
-    try { kino.log("canal " + c.id + " " + String(c.channel_name) + " tipo=" + (Array.isArray(mods) ? "lista" + mods.length : typeof mods) + " items=" + items.length); } catch (e) {}
     if (!items.length) continue;
     const g = Number(c.vod_type_id);
     rows.push({
@@ -133,7 +229,6 @@ export async function home() {
   }
   const cortos = await call("/api/vod_short/list", {});
   const cs = cortos.map((x) => item(x, true)).filter((x) => x.title);
-  try { kino.log("canales=" + chans.length + " cortos=" + cortos.length + " filas=" + rows.length); } catch (e) {}
   if (cs.length) rows.push({ id: "cortos", title: "Cortos", ref: "shorts", items: cs.slice(0, 24), genre: "otros" });
   return rows;
 }
@@ -160,37 +255,34 @@ export async function search(q) {
 }
 
 export async function episodes(ref) {
-  await boot();
   const id = ref.slice(2);
-  let res = null;
-  for (const k of ["subject_id", "vod_id", "id"]) {
-    try { res = await call("/api/subject/season-info", { [k]: id }); break; } catch (e) {}
-  }
-  if (!res) throw kino.error("not_found", "la serie no devolvió temporadas");
-  const eps = [];
-  const seen = new Set();
-  (function rec(node, season) {
-    if (Array.isArray(node)) return node.forEach((x) => rec(x, season));
+  await boot();
+  let raw = null;
+  try { raw = await call("/api/subject/season-info", { subject_id: id, vod_id: id }); }
+  catch (e) { return { episodes: [] }; }
+  const out = [];
+  const seen = {};
+  const rec = (node, hint) => {
+    if (Array.isArray(node)) return node.forEach((x) => rec(x, hint));
     if (!node || typeof node !== "object") return;
-    let s = season;
-    if (node.season_id || node.season_name || node.season) {
-      s = String(node.season_name || node.season || node.season_id);
-    }
-    const nid = node.vod_id || node.id;
-    const num = Number(node.vod_episode || node.episode || node.eps_num || node.sort || 0);
-    if (nid && (num > 0 || node.vod_name || node.name) && !seen.has(String(nid))) {
-      seen.add(String(nid));
-      eps.push({
-        season: String(s || "1"),
-        number: num > 0 ? Math.min(num, 99999) : eps.length + 1,
-        ref: "v:" + String(nid),
-        title: String(node.vod_name || node.name || "").trim() || undefined
+    const s = Number(node.vod_season || node.season || node.season_num) || hint || 1;
+    if (node.vod_id && (node.vod_url || node.vod_name) && !seen[node.vod_id]) {
+      seen[node.vod_id] = 1;
+      const n = Number(node.vod_episode || node.episode || node.ep) || (out.length + 1);
+      out.push({
+        season: s, number: n, ref: "v:" + node.vod_id,
+        title: String(node.vod_name || ("Episodio " + n)).trim(),
+        still: node.vod_pic || undefined
       });
     }
-    for (const k of Object.keys(node)) rec(node[k], s);
-  })(res, "1");
-  if (!eps.length) throw kino.error("not_found", "la serie no tiene capítulos");
-  return { episodes: eps.slice(0, 5000) };
+    for (const k of Object.keys(node)) {
+      if (k === "vod_id") continue;
+      rec(node[k], s);
+    }
+  };
+  rec(raw, 0);
+  const seasons = Array.from(new Set(out.map((x) => x.season))).sort((a, b) => a - b);
+  return { episodes: out.slice(0, 5000), seasons: seasons };
 }
 
 export async function resolve(ref) {
@@ -198,37 +290,56 @@ export async function resolve(ref) {
     const id = ref.slice(2);
     const l = await call("/api/vod_short/list", {});
     const h = (l || []).find((x) => String(x.vod_id) === id);
-    if (!h) throw kino.error("not_found", "el corto ya no está");
-    return { url: h.vod_url, mime: "video/mp4" };
+    if (!h || !h.vod_url) throw kino.error("not_found", "el corto ya no está");
+    const su = splitUrl(h.vod_url);
+    if (!su) return { url: h.vod_url, mime: "video/mp4" };
+    const w = signPath(su.path);
+    return {
+      url: "https://" + su.host + su.path + (su.query ? su.query + "&" : "?") +
+        "wsSecret=" + w.sec + "&wsTime=" + w.wst,
+      mime: "video/mp4"
+    };
   }
   const st = await boot();
   const vod = ref.slice(2);
-  const pr = await kino.fetch("http://localtest.me:9999/__port", { method: "GET" });
-  const port = (await pr.text()).trim();
-  if (!/^\d+$/.test(port)) throw kino.error("unavailable", "el proxy no encontró el puerto de firma");
+  let port = 0;
+  try {
+    const pr = await kino.fetch("http://localtest.me:9999/__port", { method: "GET" });
+    port = Number((await pr.text()).trim()) || 0;
+  } catch (e) {}
+  if (!port) throw kino.error("unavailable", "abrí MovieVN en ventana emergente y probá de nuevo");
   const ts = String(Date.now());
-  const q = "control?msg=verify&device_id=" + st.id + vod + "&ts=" + ts;
-  let hit = null, err = "";
-  for (const p of [port, 9999, 7000, 7001, 60000]) {
-    try {
-      const r = await kino.fetch("http://localtest.me:" + p + "/" + q, { method: "GET" });
-      const t = (await r.text()).trim();
-      if (t.length >= 16) { hit = { p, t }; break; }
-    } catch (e) { err += p + ":" + String(e && e.message) + " "; }
-  }
-  if (!hit) throw kino.error("unavailable", "abrí MovieVN en ventana emergente y probá de nuevo");
+  let sg = "";
+  try {
+    const rf = await kino.fetch("http://localtest.me:" + port +
+      "/control?msg=verify&device_id=" + st.id + vod + "&ts=" + ts, { method: "GET" });
+    sg = (await rf.text()).trim();
+  } catch (e) {}
+  if (sg.length < 16) throw kino.error("unavailable", "MovieVN no firmó; dejalo abierto en ventana emergente");
   const r2 = await call("/api/vod/info_new",
-    { vod_id: vod, audio_type: "1", sign: hit.t, cur_time: ts }, st);
+    { vod_id: vod, audio_type: "1", sign: sg, cur_time: ts }, st);
   const col = (r2 && r2.vod_collection) || [];
-  const want = String(vod);
-  const pick = col.find((x) => x && String(x.vod_id) === want) ||
-               col.find((x) => x && x.is_selected === 1) || col[0] || {};
+  const pick = col.find((x) => x && x.is_selected === 1) || col[0] || {};
   const u = pick.vod_url || findUrl(r2);
   if (!u) throw kino.error("unavailable", "MovieVN no entregó el enlace");
-  try { kino.log("enlace " + u.replace(/^(https?:\/\/[^\/]+).*?(\.[a-z0-9]{2,5})?(\?.*)?$/i, "$1$2")); } catch (e) {}
-  if (/^https:\/\//i.test(u)) {
-    return { url: u, mime: /\.mp4(\?|$)/i.test(u) ? "video/mp4" : "application/vnd.apple.mpegurl" };
+  let raw = u;
+  if (!/^https?:\/\//.test(raw)) { try { raw = dec(raw); } catch (e) {} }
+  const su = splitUrl(raw);
+  if (!su) throw kino.error("unavailable", "enlace ilegible");
+  if (su.path.indexOf(".m3u8") < 0) {
+    const w = signPath(su.path);
+    return {
+      url: "https://" + su.host + su.path + (su.query ? su.query + "&" : "?") +
+        "wsSecret=" + w.sec + "&wsTime=" + w.wst,
+      mime: "video/mp4"
+    };
   }
-  return { url: "http://localtest.me:" + hit.p + "/resource.m3u8?src=" + b64(u),
-    mime: "application/vnd.apple.mpegurl" };
+  const hnd = makeHandle(su.host, su.path);
+  const body = await buildPlaylist(su.host, su.path);
+  PC.set(hnd, body);
+  if (PC.size > 8) PC.delete(PC.keys().next().value);
+  return {
+    source: "plugin", handle: hnd, size: body.length,
+    mime: "application/vnd.apple.mpegurl"
+  };
 }
