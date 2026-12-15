@@ -2,12 +2,11 @@
 {
   "id": "movievn",
   "name": "MovieVN",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": 13,
   "entry": "plugin.js",
   "description": "Películas, series y cortos de MovieVN, con textos en español.",
   "hosts": [
-    { "host": "localtest.me", "insecureHttp": true },
     "movievn.z3azky.com",
     "79e25.j5t2n.com", "79e2b.j5t2n.com", "79e2c.j5t2n.com",
     "79db2.j5t2n.com", "79db3.j5t2n.com",
