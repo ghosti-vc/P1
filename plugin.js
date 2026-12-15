@@ -4,6 +4,7 @@ const SALT = "47Q8tBqO4YqrMHf4";
 const KEY = "0123456789123456";
 const IV = "2015030120123456";
 const BADCI = "00b5f05c40b4f1d91dbc9b3fd8a059ef";
+const SIGNKEY = "Zox882LYjEn4Rqpa";
 const UA = "okhttp/3.12.0";
 
 const rnd = (n) => Array.from({ length: n }, () =>
@@ -201,6 +202,21 @@ function walk(node, out) {
   }
 }
 
+function collect(mods, out) {
+  const seen = {};
+  const push = (x) => { if (x && x.ref && !seen[x.ref]) { seen[x.ref] = 1; out.push(x); } };
+  const list = Array.isArray(mods) ? mods : [];
+  for (const m of list) {
+    const bl = (m && m.block_list) || [];
+    for (const b of bl) {
+      const v = b && b.vod_info;
+      if (v && v.vod_name) push(item({ ...v, vod_id: b.data_id || v.vod_id }, false));
+    }
+  }
+  walk(mods, out);
+  return out;
+}
+
 function findUrl(o) {
   if (!o || typeof o !== "object") return "";
   if (typeof o.vod_url === "string" && o.vod_url) return o.vod_url;
@@ -218,7 +234,7 @@ export async function home() {
   for (const c of chans.slice(0, 5)) {
     const mods = await call("/api/channel/get_info", { channel_id: String(c.id) });
     const items = [];
-    walk(mods, items);
+    collect(mods, items);
     if (!items.length) continue;
     const g = Number(c.vod_type_id);
     rows.push({
@@ -242,7 +258,7 @@ export async function browse(ref, cursor) {
   if (ref.startsWith("c:")) {
     const mods = await call("/api/channel/get_info", { channel_id: ref.slice(2) });
     const out = [];
-    walk(mods, out);
+    collect(mods, out);
     return { items: out };
   }
   return { items: [] };
@@ -254,35 +270,36 @@ export async function search(q) {
   return (l || []).map((x) => item(x, false)).filter((x) => x.title);
 }
 
+async function infoFor(vod) {
+  const st = await boot();
+  const ts = String(Date.now());
+  const sg = md5hex(SIGNKEY + st.id + vod + ts).toUpperCase();
+  return await call("/api/vod/info_new",
+    { vod_id: vod, audio_type: "1", sign: sg, cur_time: ts }, st);
+}
+
 export async function episodes(ref) {
-  const id = ref.slice(2);
-  await boot();
-  let raw = null;
-  try { raw = await call("/api/subject/season-info", { subject_id: id, vod_id: id }); }
-  catch (e) { return { episodes: [] }; }
-  const out = [];
-  const seen = {};
-  const rec = (node, hint) => {
-    if (Array.isArray(node)) return node.forEach((x) => rec(x, hint));
-    if (!node || typeof node !== "object") return;
-    const s = Number(node.vod_season || node.season || node.season_num) || hint || 1;
-    if (node.vod_id && (node.vod_url || node.vod_name) && !seen[node.vod_id]) {
-      seen[node.vod_id] = 1;
-      const n = Number(node.vod_episode || node.episode || node.ep) || (out.length + 1);
-      out.push({
-        season: s, number: n, ref: "v:" + node.vod_id,
-        title: String(node.vod_name || ("Episodio " + n)).trim(),
-        still: node.vod_pic || undefined
-      });
-    }
-    for (const k of Object.keys(node)) {
-      if (k === "vod_id") continue;
-      rec(node[k], s);
-    }
-  };
-  rec(raw, 0);
-  const seasons = Array.from(new Set(out.map((x) => x.season))).sort((a, b) => a - b);
-  return { episodes: out.slice(0, 5000), seasons: seasons };
+  const vod = ref.slice(2);
+  const r2 = await infoFor(vod);
+  const col = (r2 && r2.vod_collection) || [];
+  const eps = col.map((x) => {
+    const n = Number(x.collection) || 0;
+    return {
+      season: 1, number: n, ref: "e:" + vod + ":" + n,
+      title: String(x.title || ("Episodio " + n)).trim(),
+      runtimeMinutes: x.vod_duration ? Math.round(Number(x.vod_duration) / 60) : undefined
+    };
+  }).filter((x) => x.number > 0).slice(0, 5000);
+  return { episodes: eps, seasons: [1] };
+}
+
+function pickOf(r2, idx) {
+  const col = (r2 && r2.vod_collection) || [];
+  if (idx) {
+    const hit = col.find((x) => Number(x.collection) === idx);
+    if (hit) return hit;
+  }
+  return col.find((x) => x && x.is_selected === 1) || col[0] || {};
 }
 
 export async function resolve(ref) {
@@ -300,26 +317,16 @@ export async function resolve(ref) {
       mime: "video/mp4"
     };
   }
-  const st = await boot();
-  const vod = ref.slice(2);
-  let port = 0;
-  try {
-    const pr = await kino.fetch("http://localtest.me:9999/__port", { method: "GET" });
-    port = Number((await pr.text()).trim()) || 0;
-  } catch (e) {}
-  if (!port) throw kino.error("unavailable", "abrí MovieVN en ventana emergente y probá de nuevo");
-  const ts = String(Date.now());
-  let sg = "";
-  try {
-    const rf = await kino.fetch("http://localtest.me:" + port +
-      "/control?msg=verify&device_id=" + st.id + vod + "&ts=" + ts, { method: "GET" });
-    sg = (await rf.text()).trim();
-  } catch (e) {}
-  if (sg.length < 16) throw kino.error("unavailable", "MovieVN no firmó; dejalo abierto en ventana emergente");
-  const r2 = await call("/api/vod/info_new",
-    { vod_id: vod, audio_type: "1", sign: sg, cur_time: ts }, st);
-  const col = (r2 && r2.vod_collection) || [];
-  const pick = col.find((x) => x && x.is_selected === 1) || col[0] || {};
+  let vod = "", idx = 0;
+  if (ref.startsWith("e:")) {
+    const parts = ref.slice(2).split(":");
+    vod = parts[0];
+    idx = Number(parts[1]) || 0;
+  } else {
+    vod = ref.slice(2);
+  }
+  const r2 = await infoFor(vod);
+  const pick = pickOf(r2, idx);
   const u = pick.vod_url || findUrl(r2);
   if (!u) throw kino.error("unavailable", "MovieVN no entregó el enlace");
   let raw = u;
