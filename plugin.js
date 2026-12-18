@@ -1,11 +1,11 @@
 /// <reference path="./kino.d.ts" />
-// Kinora por la API de la web. apiVersion 20.
-// QuickJS: un archivo, sin import, sin fetch/Buffer/process.
+// Kinora: catálogo por API, stream capturado del reproductor del sitio.
+// apiVersion 20. QuickJS: un archivo, sin import, sin fetch/Buffer/process.
 
 const BASE = "https://kinora.com.co";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 
 const SESS_KEY = "sess";
 const SESS_TTL_MS = 25 * 60 * 1000;
@@ -16,6 +16,7 @@ const UA_FALLBACK =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const LANGS = ["es-MX", "es-ES", "en", "pt-BR"];
+const KEEP_HEADERS = ["referer", "origin", "user-agent"];
 
 const AUTH_MSG = "Kinora necesita verificación. Abre el plugin y pulsa Verificar sesión.";
 
@@ -23,9 +24,9 @@ function log(m) {
   try { kino.log("[kinora] " + m); } catch (e) { /* nada */ }
 }
 
-async function cfg(key, fallback) {
+function cfg(key, fallback) {
   try {
-    const v = await kino.config.get(key);
+    const v = kino.config[key];
     return v === undefined || v === null || v === "" ? fallback : v;
   } catch (e) { return fallback; }
 }
@@ -194,7 +195,6 @@ function toItem(it) {
   const kind = kindOf(it);
   const out = {
     id: String(it.id),
-    ref: (kind === "series" ? "tv:" : "movie:") + String(it.id),
     title: String(it.title || it.name || "Sin título"),
     kind: kind,
     year: it.year || (it.date ? Number(String(it.date).slice(0, 4)) : undefined),
@@ -223,15 +223,14 @@ const VERIFY_ID = "verify";
 function verifyItem() {
   return {
     id: VERIFY_ID,
-    ref: "movie:" + VERIFY_ID,
     title: "Verificar sesión",
     kind: "movie",
-    overview: "Kinora pide una verificación. Abre Kinora desde su icono del menú y pulsa Verificar sesión."
+    overview: "Kinora pide una verificación antes de mostrar el catálogo. Toca aquí."
   };
 }
 
 function verifyRow() {
-  return [{ id: "verify", title: "Kinora", items: [verifyItem()] }];
+  return { rows: [{ key: "verify", title: "Kinora", items: [verifyItem()] }] };
 }
 
 function parseRef(ref) {
@@ -267,19 +266,19 @@ function absolutize(u) {
 // ── catálogo ────────────────────────────────────────────────────────
 
 export async function search(arg) {
-  const q = (arg && (arg.q || arg.query)) || (typeof arg === "string" ? arg : "");
-  if (!q) return [];
+  const q = (arg && arg.query) || "";
+  if (!q) return { items: [] };
   const s = await readSession();
-  if (!s) return [verifyItem()];
+  if (!s) return { items: [verifyItem()] };
   const type = arg && arg.type === "series" ? "tv" : (arg && arg.type) || "all";
   let body;
   try {
     body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 });
   } catch (e) {
-    if (e && e.code === "auth_required") return [verifyItem()];
+    if (e && e.code === "auth_required") return { items: [verifyItem()] };
     throw e;
   }
-  return mapItems(body);
+  return { items: mapItems(body) };
 }
 
 export async function home() {
@@ -295,38 +294,36 @@ export async function home() {
   const rows = [];
   if (body && body.hero) {
     const hero = mapItems({ results: body.hero });
-    if (hero.length) rows.push({ id: "hero", title: "Destacado", items: hero.slice(0, 12) });
+    if (hero.length) rows.push({ key: "hero", title: "Destacado", items: hero.slice(0, 12) });
   }
   const src = (body && body.rows) || [];
   for (let i = 0; i < src.length; i += 1) {
     const row = src[i];
     const items = mapItems({ results: row.items });
     if (!items.length) continue;
-    rows.push({ id: String(row.key || "fila" + i).replace(/[^A-Za-z0-9._~-]/g, "_"), title: String(row.title || "Kinora"), items: items });
+    rows.push({ key: String(row.key || "fila" + i), title: String(row.title || "Kinora"), items: items });
   }
-  return rows;
+  return { rows: rows };
 }
 
-export async function browse(ref, cursor) {
+export async function browse(arg) {
   await requireSession();
-  const parts = String(ref || "").split(":");
-  const media = parts[0] === "tv" ? "tv" : "movie";
+  const media = (arg && arg.media) || "movie";
   const body = await api("/api/browse", {
     media: media,
-    category: parts[1] || "all",
-    cursor: cursor || undefined,
+    category: (arg && arg.category) || "all",
     batch: 1
   });
   return {
     items: mapItems(body),
-    next: body && body.next_cursor ? String(body.next_cursor) : null
+    cursor: body && body.next_cursor ? String(body.next_cursor) : undefined
   };
 }
 
 export async function episodes(ref) {
   await requireSession();
   const r = parseRef(ref);
-  const path = await cfg("episodesPath", "/api/detail");
+  const path = cfg("episodesPath", "/api/detail");
   const body = await api(path, { media: "tv", id: r.id });
 
   const out = [];
@@ -334,12 +331,9 @@ export async function episodes(ref) {
   for (let i = 0; i < flat.length; i += 1) {
     const e = flat[i];
     if (!e) continue;
-    const sn = Number(e.season || e.season_number || 1);
-    const nn = Number(e.episode || e.episode_number || i + 1);
     out.push({
-      season: sn,
-      number: nn,
-      ref: "tv:" + r.id + ":" + sn + ":" + nn,
+      season: Number(e.season || e.season_number || 1),
+      number: Number(e.episode || e.episode_number || i + 1),
       title: e.title || e.name || "Episodio " + (i + 1),
       overview: e.overview || undefined,
       still: e.still || e.still_path || undefined
@@ -352,17 +346,73 @@ export async function episodes(ref) {
     for (let i = 0; i < eps.length; i += 1) {
       const e = eps[i];
       if (!e) continue;
-      const sn2 = Number(se.season || se.number || 1);
-      const nn2 = Number(e.episode || e.episode_number || i + 1);
       out.push({
-        season: sn2,
-        number: nn2,
-        ref: "tv:" + r.id + ":" + sn2 + ":" + nn2,
+        season: Number(se.season || se.number || 1),
+        number: Number(e.episode || e.episode_number || i + 1),
         title: e.title || e.name || "Episodio " + (i + 1)
       });
     }
   }
   return { episodes: out };
+}
+
+// ── captura del reproductor ─────────────────────────────────────────
+
+function watchUrl(r) {
+  const tpl = String(cfg("watchPath", "/ver/{media}/{id}"));
+  const hasSeason = tpl.indexOf("{season}") >= 0;
+  let u = tpl
+    .split("{media}").join(r.media === "tv" ? "tv" : "movie")
+    .split("{id}").join(r.id)
+    .split("{season}").join(r.season === undefined ? "" : String(r.season))
+    .split("{episode}").join(r.episode === undefined ? "" : String(r.episode));
+  if (!hasSeason && r.season !== undefined) {
+    u += (u.indexOf("?") >= 0 ? "&" : "?") + "season=" + r.season + "&episode=" + (r.episode || 1);
+  }
+  return u.charAt(0) === "/" ? BASE + u : u;
+}
+
+function pickHeaders(src) {
+  const out = {};
+  if (!src) return out;
+  const keys = Object.keys(src);
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i];
+    if (KEEP_HEADERS.indexOf(k.toLowerCase()) >= 0) out[k] = src[k];
+  }
+  return out;
+}
+
+// Abre la página del título y deja que el reproductor del sitio pida el vídeo.
+async function captureStream(r) {
+  if (!kino.browser || !kino.browser.capture) return null;
+  const url = watchUrl(r);
+  let res;
+  try {
+    res = await kino.browser.capture({
+      url: url,
+      match: ".m3u8",
+      alsoMatch: [".mp4"],
+      captureAll: true,
+      timeoutMs: 18000
+    });
+  } catch (e) {
+    log("captura falló: " + ((e && e.code) || "error"));
+    return null;
+  }
+  const reqs = (res && res.requests) || [];
+  for (let i = 0; i < reqs.length; i += 1) {
+    const q = reqs[i] || {};
+    const u = String(q.url || "");
+    if (u.indexOf(".m3u8") < 0 && u.indexOf(".mp4") < 0) continue;
+    return {
+      url: absolutize(u),
+      mime: u.indexOf(".m3u8") >= 0 ? HLS : MP4,
+      headers: pickHeaders(q.headers),
+      ua: res.userAgent
+    };
+  }
+  return null;
 }
 
 // ── reproducción ────────────────────────────────────────────────────
@@ -406,9 +456,21 @@ function streamCandidates(body) {
   return list;
 }
 
+function outHeaders(base, url, cookie) {
+  const h = Object.assign({}, base);
+  h.Accept = "*/*";
+  if (!h.Origin) h.Origin = BASE;
+  if (!h.Referer) h.Referer = BASE + "/";
+  if (!h["User-Agent"]) h["User-Agent"] = UA_FALLBACK;
+  if (cookie && url.indexOf(BASE + "/") === 0) h.Cookie = cookie;
+  return h;
+}
+
 async function resolveVerify() {
-  throw kino.error("auth_required", AUTH_MSG,
-    { userMessage: "Para verificar: abre Kinora desde su icono del menú y pulsa «Verificar sesión» (o en Ajustes ▸ Plugins ▸ Kinora ▸ Verificar sesión)." });
+  const v = await captureVisual();
+  if (!v) throw kino.error("auth_required", "No se pudo verificar la sesión");
+  await saveSession(v);
+  throw kino.error("not_found", "Sesión verificada. Vuelve a Inicio.");
 }
 
 export async function resolve(ref) {
@@ -416,9 +478,28 @@ export async function resolve(ref) {
   if (r.id === VERIFY_ID) return resolveVerify();
   if (!r.id) throw kino.error("not_found", "Título sin identificador");
 
-  const sess = await getSession(false, false);
-  const path = await cfg("streamPath", "/api/stream");
-  const langs = langOrder(r.lang || await cfg("audioLang", "es-MX"));
+  const cached = await readSession();
+
+  // 1. Camino principal: el propio reproductor del sitio pide el vídeo.
+  const cap = await captureStream(r);
+  if (cap) {
+    const p = await probe(cap.url, cap.mime, cached && cached.cookie);
+    if (p) {
+      return {
+        url: p.url,
+        mime: p.mime,
+        headers: outHeaders(cap.headers, p.url, cached && cached.cookie),
+        expiresInSeconds: 7200,
+        label: (p.quality ? p.quality + "p · " : "") + "Kinora"
+      };
+    }
+    log("captura sin respuesta utilizable");
+  }
+
+  // 2. Respaldo: API con sesión.
+  const sess = await getSession(false, true);
+  const path = cfg("streamPath", "/api/stream");
+  const langs = langOrder(r.lang || cfg("audioLang", "es-MX"));
 
   let lastError = null;
   for (let i = 0; i < langs.length; i += 1) {
@@ -455,14 +536,6 @@ export async function resolve(ref) {
     picks.sort(function (a, b) { return (b.quality || 0) - (a.quality || 0); });
     const main = picks[0];
 
-    const headers = {
-      Accept: "*/*",
-      Origin: BASE,
-      Referer: BASE + "/",
-      "User-Agent": sess.ua || UA_FALLBACK
-    };
-    if (main.url.indexOf(BASE + "/") === 0) headers.Cookie = sess.cookie;
-
     const alternatives = [];
     for (let k = 1; k < picks.length; k += 1) {
       alternatives.push({
@@ -475,7 +548,7 @@ export async function resolve(ref) {
     return {
       url: main.url,
       mime: main.mime,
-      headers: headers,
+      headers: outHeaders({ "User-Agent": sess.ua }, main.url, sess.cookie),
       expiresInSeconds: 7200,
       label: (main.quality ? main.quality + "p · " : "") + langs[i] + " · Kinora",
       alternatives: alternatives
@@ -516,7 +589,8 @@ async function autoVerify() {
 }
 
 export async function screen(arg) {
-  const s = await readSession();
+  let s = await readSession();
+  if (!s) s = await autoVerify();
   const ok = !!s;
   return {
     root: {
