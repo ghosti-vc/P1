@@ -1,7 +1,7 @@
 {
   "id": "kinora-web",
   "name": "Kinora (propio)",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
@@ -74,8 +74,8 @@
       "labelEn": "About",
       "title": "Cómo funciona",
       "titleEn": "How it works",
-      "body": "Usa la API pública de kinora.com.co con una sesión propia que se guarda en este aparato. La ventana de verificación se abre sola al entrar al plugin; si no lo hace, pulsa el botón.",
-      "bodyEn": "Uses kinora.com.co's public API with its own session kept on this device. The verification window opens by itself when you enter the plugin; if it doesn't, press the button."
+      "body": "Usa la API pública de kinora.com.co con una sesión propia que se guarda en este aparato. Si no hay sesión, Inicio muestra una tarjeta para verificarla.",
+      "bodyEn": "Uses kinora.com.co's public API with its own session kept on this device. With no session, Home shows a card to verify it."
     }
   ]
 }
