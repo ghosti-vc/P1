@@ -226,7 +226,7 @@ function verifyItem() {
     ref: "movie:" + VERIFY_ID,
     title: "Verificar sesión",
     kind: "movie",
-    overview: "Kinora pide una verificación antes de mostrar el catálogo. Toca aquí."
+    overview: "Kinora pide una verificación. Abre Kinora desde su icono del menú y pulsa Verificar sesión."
   };
 }
 
@@ -407,10 +407,8 @@ function streamCandidates(body) {
 }
 
 async function resolveVerify() {
-  const v = await captureVisual();
-  if (!v) throw kino.error("auth_required", "No se pudo verificar la sesión");
-  await saveSession(v);
-  throw kino.error("not_found", "Sesión verificada. Vuelve a Inicio.");
+  throw kino.error("auth_required", AUTH_MSG,
+    { userMessage: "Para verificar: abre Kinora desde su icono del menú y pulsa «Verificar sesión» (o en Ajustes ▸ Plugins ▸ Kinora ▸ Verificar sesión)." });
 }
 
 export async function resolve(ref) {
@@ -418,7 +416,7 @@ export async function resolve(ref) {
   if (r.id === VERIFY_ID) return resolveVerify();
   if (!r.id) throw kino.error("not_found", "Título sin identificador");
 
-  const sess = await getSession(false, true);
+  const sess = await getSession(false, false);
   const path = await cfg("streamPath", "/api/stream");
   const langs = langOrder(r.lang || await cfg("audioLang", "es-MX"));
 
@@ -518,8 +516,7 @@ async function autoVerify() {
 }
 
 export async function screen(arg) {
-  let s = await readSession();
-  if (!s) s = await autoVerify();
+  const s = await readSession();
   const ok = !!s;
   return {
     root: {
