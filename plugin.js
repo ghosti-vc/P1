@@ -180,8 +180,8 @@ function rewrite(text, base) {
   }).join("\n");
 }
 
-function synthetic(url) {
-  return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3600\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3600,\n" + url + "\n#EXT-X-ENDLIST\n";
+function key() {
+  return "s" + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
 }
 
 export async function resolve(ref) {
@@ -195,26 +195,38 @@ export async function resolve(ref) {
     }
   }
   if (!url) throw kino.error("not_found", "sin enlace de video");
-  let size;
+  const k = key();
   if (/\.m3u8/i.test(url)) {
     const r = await kino.fetch(url, { timeoutMs: 20000 });
     if (!r.ok) throw kino.error("unavailable", "playlist " + r.status);
-    size = rewrite(r.text(), url).length;
-  } else {
-    size = synthetic(url).length;
+    const text = rewrite(r.text(), url);
+    kino.storage.set(k, JSON.stringify({ t: 1, b: text }), { ttlMs: 3600000 });
+    return { source: "plugin", handle: k, size: text.length, mime: HLS };
   }
-  return { source: "plugin", handle: url, size: size, mime: HLS };
+  let len = 0;
+  try {
+    const h = await kino.fetch(url, { method: "HEAD", timeoutMs: 15000 });
+    if (h.ok) len = Number(h.headers["content-length"] || 0);
+  } catch (e) {}
+  if (!(len > 0)) {
+    const g = await kino.fetch(url, { headers: { Range: "bytes=0-0" }, timeoutMs: 15000 });
+    const cr = String(g.headers["content-range"] || "");
+    const m = cr.lastIndexOf("/");
+    if (m >= 0) len = Number(cr.slice(m + 1));
+    if (!(len > 0)) throw kino.error("unavailable", "sin tamaño");
+  }
+  kino.storage.set(k, JSON.stringify({ t: 2, u: url }), { ttlMs: 3600000 });
+  return { source: "plugin", handle: k, size: len, mime: "video/mp4" };
 }
 
 export async function read(arg) {
-  const url = arg.handle;
-  let text;
-  if (/\.m3u8/i.test(url)) {
-    const r = await kino.fetch(url, { timeoutMs: 20000 });
-    if (!r.ok) throw kino.error("unavailable", "playlist " + r.status);
-    text = rewrite(r.text(), url);
-  } else {
-    text = synthetic(url);
+  const raw = kino.storage.get(arg.handle);
+  if (!raw) throw kino.error("not_found", "stream caducado");
+  const o = JSON.parse(raw);
+  if (o.t === 2) {
+    const r = await kino.fetch(o.u, { headers: { Range: "bytes=" + arg.offset + "-" + (arg.offset + arg.length - 1) }, timeoutMs: 20000 });
+    if (r.status !== 206 && !r.ok) throw kino.error("unavailable", "segmento " + r.status);
+    return { bytes: r.base64() };
   }
-  return { bytes: b64(text.slice(arg.offset, arg.offset + arg.length)) };
+  return { bytes: b64(o.b.slice(arg.offset, arg.offset + arg.length)) };
 }
