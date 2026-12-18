@@ -1,11 +1,12 @@
 /// <reference path="./kino.d.ts" />
 // Kinora: catálogo por API, stream capturado del reproductor del sitio.
 // apiVersion 20. QuickJS: un archivo, sin import, sin fetch/Buffer/process.
+// kino.browser.capture solo vale dentro de resolve.
 
 const BASE = "https://kinora.com.co";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 
 const SESS_KEY = "sess";
 const SESS_TTL_MS = 25 * 60 * 1000;
@@ -20,6 +21,8 @@ const LANGS = ["es-MX", "es-ES", "en", "pt-BR"];
 const KEEP_HEADERS = ["referer", "origin", "user-agent"];
 
 const AUTH_MSG = "Kinora necesita verificación. Abre el plugin y pulsa Verificar sesión.";
+const NO_WINDOW_MSG =
+  "Con la ventana apagada la sesión solo se obtiene al reproducir. Enciéndela en Ajustes o pulsa Reproducir.";
 
 function log(m) {
   try { kino.log("[kinora] " + m); } catch (e) { /* nada */ }
@@ -83,7 +86,7 @@ async function autoCooldownOk() {
   } catch (e) { return true; }
 }
 
-// Página oculta: sin ventana. Turnstile suele pasar solo aquí.
+// Solo dentro de resolve.
 async function captureHidden(url) {
   if (!kino.browser || !kino.browser.capture) return null;
   const r = await kino.browser.capture({
@@ -111,27 +114,29 @@ async function captureVisual() {
   return { cookie: cookie, ua: r.userAgent || UA_FALLBACK, at: Date.now() };
 }
 
-// Oculta primero; ventana solo si se permite y lo anterior falló.
-async function bootstrap(force) {
+// inResolve habilita el intento oculto; fuera de resolve va directo a la ventana.
+async function bootstrap(force, inResolve) {
   if (!force) {
     const cached = await readSession();
     if (cached) return cached;
   }
   let s = null;
-  try { s = await captureHidden(BASE + "/"); } catch (e) { s = null; }
-  if (!s) {
-    try { s = await captureHidden(BASE + "/buscar"); } catch (e) { s = null; }
+  if (inResolve) {
+    try { s = await captureHidden(BASE + "/"); } catch (e) { s = null; }
+    if (!s) {
+      try { s = await captureHidden(BASE + "/buscar"); } catch (e) { s = null; }
+    }
   }
   if (!s && allowWindow()) {
     try { s = await captureVisual(); } catch (e) { s = null; }
   }
-  if (!s) throw kino.error("auth_required", AUTH_MSG);
+  if (!s) throw kino.error("auth_required", inResolve || allowWindow() ? AUTH_MSG : NO_WINDOW_MSG);
   await saveSession(s);
   return s;
 }
 
 async function getSession(force) {
-  return bootstrap(force);
+  return bootstrap(force, true);
 }
 
 // ── transporte ──────────────────────────────────────────────────────
@@ -396,7 +401,6 @@ function pickHeaders(src) {
   return out;
 }
 
-// Abre la página del título en oculto y deja que su reproductor pida el vídeo.
 async function captureStream(r) {
   if (!kino.browser || !kino.browser.capture) return null;
   let res;
@@ -478,12 +482,20 @@ function outHeaders(base, url, cookie) {
   return h;
 }
 
-async function resolveVerify() {
+// inResolve decide si se intenta en oculto.
+async function verifySession(inResolve) {
   let v = null;
-  try { v = await captureHidden(BASE + "/"); } catch (e) { v = null; }
+  if (inResolve) {
+    try { v = await captureHidden(BASE + "/"); } catch (e) { v = null; }
+  }
   if (!v && allowWindow()) v = await captureVisual();
-  if (!v) throw kino.error("auth_required", "No se pudo verificar la sesión");
+  if (!v) throw kino.error("auth_required", NO_WINDOW_MSG);
   await saveSession(v);
+  return v;
+}
+
+async function resolveVerify() {
+  await verifySession(true);
   throw kino.error("not_found", "Sesión verificada. Vuelve a Inicio.");
 }
 
@@ -494,7 +506,6 @@ export async function resolve(ref) {
 
   const cached = await readSession();
 
-  // 1. Sin ventana: el reproductor del sitio pide el vídeo y se captura.
   const cap = await captureStream(r);
   if (cap) {
     const p = await probe(cap.url, cap.mime, cached && cached.cookie);
@@ -510,7 +521,6 @@ export async function resolve(ref) {
     log("captura sin respuesta utilizable");
   }
 
-  // 2. Sesión (oculta primero) y API como respaldo.
   const sess = await getSession(false);
   const path = cfg("streamPath", "/api/stream");
   const langs = langOrder(r.lang || cfg("audioLang", "es-MX"));
@@ -593,13 +603,12 @@ export async function sign(arg) {
 
 // ── pantalla ────────────────────────────────────────────────────────
 
+// Fuera de resolve solo hay ventana.
 async function autoVerify() {
+  if (!allowWindow()) return null;
   if (!(await autoCooldownOk())) return null;
   let v = null;
-  try { v = await captureHidden(BASE + "/"); } catch (e) { v = null; }
-  if (!v && allowWindow()) {
-    try { v = await captureVisual(); } catch (e) { v = null; }
-  }
+  try { v = await captureVisual(); } catch (e) { v = null; }
   if (v) await saveSession(v);
   return v;
 }
@@ -608,6 +617,11 @@ export async function screen(arg) {
   let s = await readSession();
   if (!s) s = await autoVerify();
   const ok = !!s;
+  const text = ok
+    ? "Sesión activa. Ya puedes buscar y reproducir."
+    : allowWindow()
+      ? "Sin sesión. Kinora pide una verificación antes de mostrar el catálogo."
+      : "Sin sesión y sin ventana. Pulsa Reproducir en un título para verificar en oculto.";
   return {
     root: {
       type: "col",
@@ -615,12 +629,7 @@ export async function screen(arg) {
       gap: 12,
       children: [
         { type: "text", style: "h2", text: "Kinora" },
-        {
-          type: "text",
-          text: ok
-            ? "Sesión activa. Ya puedes buscar y reproducir."
-            : "Sin sesión. Kinora pide una verificación antes de mostrar el catálogo."
-        },
+        { type: "text", text: text },
         {
           type: "button",
           label: ok ? "Renovar sesión" : "Verificar sesión",
@@ -638,11 +647,9 @@ export async function screenEvent(arg) {
   if (ev !== "verify") return {};
   await dropSession();
   try {
-    await resolveVerify();
+    await verifySession(false);
   } catch (e) {
-    if (!(e && e.code === "not_found")) {
-      return { toast: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
-    }
+    return { toast: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
   }
   return { toast: "Sesión verificada" };
 }
@@ -652,11 +659,9 @@ export async function action(arg) {
   if (key === "sess") {
     await dropSession();
     try {
-      await resolveVerify();
+      await verifySession(false);
     } catch (e) {
-      if (!(e && e.code === "not_found")) {
-        return { message: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
-      }
+      return { message: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
     }
     return { message: "Sesión verificada." };
   }
