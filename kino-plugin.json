@@ -1,99 +1,12 @@
 {
-  "id": "kinora-web",
-  "name": "Kinora (propio)",
-  "version": "2.6.0",
-  "apiVersion": 20,
+  "id": "keflix",
+  "name": "Keflix+",
+  "version": "1.0.0",
+  "apiVersion": 13,
+  "description": "Catálogo de Keflix: películas y series en español latino.",
   "entry": "plugin.js",
-  "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
-  "author": "tu-usuario",
-  "hosts": ["kinora.com.co"],
+  "hosts": ["script.google.com", "script.googleusercontent.com", "www.keflix.xyz", "hugh.cdn.rumble.cloud", "1a-1791.com", "rumble.com", "image.tmdb.org"],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "browse", "episodes", "resolve", "screen"],
-  "browser": true,
-  "visualBrowser": true,
-  "categories": ["movies", "series", "anime"],
-  "color": "#4EA8DE",
-  "theme": {
-    "accent": "#4EA8DE",
-    "onAccent": "#0A1628",
-    "background": "#0A1628",
-    "surface": "#0F2036",
-    "highlight": "#86B2FF"
-  },
-  "screen": {
-    "label": "Kinora",
-    "labelEn": "Kinora",
-    "icon": "movie",
-    "menuOpens": "screen"
-  },
-  "discoverable": true,
-  "settings": [
-    {
-      "key": "noWindow",
-      "type": "toggle",
-      "label": "Sin ventana visible",
-      "labelEn": "No visible window",
-      "hint": "Solo verifica en oculto dentro de la reproducción",
-      "hintEn": "Only verifies hidden, inside playback",
-      "default": false
-    },
-    {
-      "key": "sess",
-      "type": "action",
-      "label": "Verificar sesión",
-      "labelEn": "Verify session",
-      "confirm": "Se abrirá la web de Kinora para la verificación. ¿Continuar?",
-      "confirmEn": "Kinora's site will open for the check. Continue?"
-    },
-    {
-      "key": "watchPath",
-      "type": "text",
-      "label": "Ruta del título",
-      "labelEn": "Title path",
-      "hint": "Ruta de la página de un título. Admite {media}, {id}, {season}, {episode}",
-      "hintEn": "Path of a title page. Accepts {media}, {id}, {season}, {episode}",
-      "default": "/ver/{media}/{id}"
-    },
-    {
-      "key": "streamPath",
-      "type": "text",
-      "label": "Ruta del stream",
-      "labelEn": "Stream path",
-      "hint": "Respaldo si la captura falla",
-      "hintEn": "Fallback if capture fails",
-      "default": "/api/stream"
-    },
-    {
-      "key": "audioLang",
-      "type": "select",
-      "label": "Doblaje preferido",
-      "labelEn": "Preferred dub",
-      "hint": "Idioma que se intenta primero al reproducir",
-      "hintEn": "Language tried first when playing",
-      "options": [
-        { "value": "es-MX", "label": "Latino", "labelEn": "Latin Spanish" },
-        { "value": "es-ES", "label": "Castellano", "labelEn": "Castilian" },
-        { "value": "en", "label": "Inglés", "labelEn": "English" },
-        { "value": "pt-BR", "label": "Portugués", "labelEn": "Portuguese" }
-      ],
-      "default": "es-MX"
-    },
-    {
-      "key": "episodesPath",
-      "type": "text",
-      "label": "Ruta de episodios",
-      "labelEn": "Episodes path",
-      "default": "/api/detail"
-    },
-    {
-      "key": "about",
-      "type": "help",
-      "label": "Acerca de",
-      "labelEn": "About",
-      "title": "Cómo funciona",
-      "titleEn": "How it works",
-      "body": "Kino solo deja abrir la página oculta al reproducir, así que la sesión se verifica ahí, sin ventana. La ventana es el respaldo y solo aparece si la página oculta falla.",
-      "bodyEn": "Kino only allows opening the hidden page while playing, so the session is verified there, with no window. The window is the fallback and only appears if the hidden page fails."
-    }
-  ]
+  "fetchHosts": "any",
+  "capabilities": ["search", "home", "browse", "episodes", "resolve", "byteSource", "storageLarge"]
 }
