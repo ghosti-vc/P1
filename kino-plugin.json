@@ -1,7 +1,7 @@
 {
   "id": "kinora-web",
   "name": "Kinora (propio)",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
@@ -33,8 +33,8 @@
       "type": "toggle",
       "label": "Sin ventana visible",
       "labelEn": "No visible window",
-      "hint": "Solo intenta la verificación en la página oculta",
-      "hintEn": "Only tries verification in the hidden page",
+      "hint": "Solo verifica en oculto dentro de la reproducción",
+      "hintEn": "Only verifies hidden, inside playback",
       "default": false
     },
     {
@@ -42,8 +42,8 @@
       "type": "action",
       "label": "Verificar sesión",
       "labelEn": "Verify session",
-      "confirm": "Se intentará la verificación en la página oculta. ¿Continuar?",
-      "confirmEn": "Verification will be tried in the hidden page. Continue?"
+      "confirm": "Se abrirá la web de Kinora para la verificación. ¿Continuar?",
+      "confirmEn": "Kinora's site will open for the check. Continue?"
     },
     {
       "key": "watchPath",
@@ -92,8 +92,8 @@
       "labelEn": "About",
       "title": "Cómo funciona",
       "titleEn": "How it works",
-      "body": "Verifica en una página oculta, sin ventana, salvo que la actives o falles. Luego captura el vídeo que pide el reproductor del propio Kinora.",
-      "bodyEn": "Verifies in a hidden page, with no window, unless you enable it or it fails. Then it captures the video the Kinora player itself requests."
+      "body": "Kino solo deja abrir la página oculta al reproducir, así que la sesión se verifica ahí, sin ventana. La ventana es el respaldo y solo aparece si la página oculta falla.",
+      "bodyEn": "Kino only allows opening the hidden page while playing, so the session is verified there, with no window. The window is the fallback and only appears if the hidden page fails."
     }
   ]
 }
