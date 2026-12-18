@@ -1,14 +1,14 @@
 {
   "id": "kinora-web",
   "name": "Kinora (propio)",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
   "author": "tu-usuario",
   "hosts": ["kinora.com.co"],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "browse", "episodes", "resolve"],
+  "capabilities": ["search", "home", "browse", "episodes", "resolve", "screen"],
   "browser": true,
   "visualBrowser": true,
   "categories": ["movies", "series", "anime"],
@@ -19,6 +19,12 @@
     "background": "#0A1628",
     "surface": "#0F2036",
     "highlight": "#86B2FF"
+  },
+  "screen": {
+    "label": "Kinora",
+    "labelEn": "Kinora",
+    "icon": "movie",
+    "menuOpens": "screen"
   },
   "discoverable": true,
   "settings": [
@@ -59,7 +65,7 @@
       "type": "text",
       "label": "Ruta de episodios",
       "labelEn": "Episodes path",
-      "default": "/api/episodes"
+      "default": "/api/detail"
     },
     {
       "key": "about",
@@ -68,8 +74,8 @@
       "labelEn": "About",
       "title": "Cómo funciona",
       "titleEn": "How it works",
-      "body": "Usa la API pública de kinora.com.co con una sesión propia que se guarda en este aparato. Si deja de reproducir, pulsa Verificar sesión.",
-      "bodyEn": "Uses kinora.com.co's public API with its own session kept on this device. If playback stops, press Verify session."
+      "body": "Usa la API pública de kinora.com.co con una sesión propia que se guarda en este aparato. La ventana de verificación se abre sola al entrar al plugin; si no lo hace, pulsa el botón.",
+      "bodyEn": "Uses kinora.com.co's public API with its own session kept on this device. The verification window opens by itself when you enter the plugin; if it doesn't, press the button."
     }
   ]
 }
