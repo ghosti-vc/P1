@@ -5,12 +5,13 @@
 const BASE = "https://kinora.com.co";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 
 const SESS_KEY = "sess";
 const SESS_TTL_MS = 25 * 60 * 1000;
 const AUTO_KEY = "autoAt";
 const AUTO_COOLDOWN_MS = 30 * 1000;
+const HIDDEN_TIMEOUT_MS = 25000;
 const CLEARANCE = "cf_clearance";
 const UA_FALLBACK =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -29,6 +30,10 @@ function cfg(key, fallback) {
     const v = kino.config[key];
     return v === undefined || v === null || v === "" ? fallback : v;
   } catch (e) { return fallback; }
+}
+
+function allowWindow() {
+  return !cfg("noWindow", false);
 }
 
 // ── sesión ──────────────────────────────────────────────────────────
@@ -78,14 +83,15 @@ async function autoCooldownOk() {
   } catch (e) { return true; }
 }
 
-async function captureHidden() {
+// Página oculta: sin ventana. Turnstile suele pasar solo aquí.
+async function captureHidden(url) {
   if (!kino.browser || !kino.browser.capture) return null;
   const r = await kino.browser.capture({
-    url: BASE + "/",
+    url: url || BASE + "/",
     match: "/api/",
     waitForCookie: CLEARANCE,
     returnCookiesOnTimeout: true,
-    timeoutMs: 20000
+    timeoutMs: HIDDEN_TIMEOUT_MS
   });
   const cookie = toCookieHeader(r && r.cookies);
   if (!cookie) return null;
@@ -105,19 +111,27 @@ async function captureVisual() {
   return { cookie: cookie, ua: r.userAgent || UA_FALLBACK, at: Date.now() };
 }
 
-async function getSession(force, visual) {
+// Oculta primero; ventana solo si se permite y lo anterior falló.
+async function bootstrap(force) {
   if (!force) {
     const cached = await readSession();
     if (cached) return cached;
   }
   let s = null;
-  try { s = await captureHidden(); } catch (e) { s = null; }
-  if (!s && visual) {
+  try { s = await captureHidden(BASE + "/"); } catch (e) { s = null; }
+  if (!s) {
+    try { s = await captureHidden(BASE + "/buscar"); } catch (e) { s = null; }
+  }
+  if (!s && allowWindow()) {
     try { s = await captureVisual(); } catch (e) { s = null; }
   }
   if (!s) throw kino.error("auth_required", AUTH_MSG);
   await saveSession(s);
   return s;
+}
+
+async function getSession(force) {
+  return bootstrap(force);
 }
 
 // ── transporte ──────────────────────────────────────────────────────
@@ -168,7 +182,7 @@ async function api(path, params, opt) {
     }
     if (o.capture && !o.retried) {
       await dropSession();
-      await getSession(true, false);
+      await getSession(true);
       return api(path, params, Object.assign({}, o, { retried: true }));
     }
     await dropSession();
@@ -377,24 +391,22 @@ function pickHeaders(src) {
   if (!src) return out;
   const keys = Object.keys(src);
   for (let i = 0; i < keys.length; i += 1) {
-    const k = keys[i];
-    if (KEEP_HEADERS.indexOf(k.toLowerCase()) >= 0) out[k] = src[k];
+    if (KEEP_HEADERS.indexOf(keys[i].toLowerCase()) >= 0) out[keys[i]] = src[keys[i]];
   }
   return out;
 }
 
-// Abre la página del título y deja que el reproductor del sitio pida el vídeo.
+// Abre la página del título en oculto y deja que su reproductor pida el vídeo.
 async function captureStream(r) {
   if (!kino.browser || !kino.browser.capture) return null;
-  const url = watchUrl(r);
   let res;
   try {
     res = await kino.browser.capture({
-      url: url,
+      url: watchUrl(r),
       match: ".m3u8",
       alsoMatch: [".mp4"],
       captureAll: true,
-      timeoutMs: 18000
+      timeoutMs: HIDDEN_TIMEOUT_MS
     });
   } catch (e) {
     log("captura falló: " + ((e && e.code) || "error"));
@@ -467,7 +479,9 @@ function outHeaders(base, url, cookie) {
 }
 
 async function resolveVerify() {
-  const v = await captureVisual();
+  let v = null;
+  try { v = await captureHidden(BASE + "/"); } catch (e) { v = null; }
+  if (!v && allowWindow()) v = await captureVisual();
   if (!v) throw kino.error("auth_required", "No se pudo verificar la sesión");
   await saveSession(v);
   throw kino.error("not_found", "Sesión verificada. Vuelve a Inicio.");
@@ -480,7 +494,7 @@ export async function resolve(ref) {
 
   const cached = await readSession();
 
-  // 1. Camino principal: el propio reproductor del sitio pide el vídeo.
+  // 1. Sin ventana: el reproductor del sitio pide el vídeo y se captura.
   const cap = await captureStream(r);
   if (cap) {
     const p = await probe(cap.url, cap.mime, cached && cached.cookie);
@@ -496,8 +510,8 @@ export async function resolve(ref) {
     log("captura sin respuesta utilizable");
   }
 
-  // 2. Respaldo: API con sesión.
-  const sess = await getSession(false, true);
+  // 2. Sesión (oculta primero) y API como respaldo.
+  const sess = await getSession(false);
   const path = cfg("streamPath", "/api/stream");
   const langs = langOrder(r.lang || cfg("audioLang", "es-MX"));
 
@@ -581,11 +595,13 @@ export async function sign(arg) {
 
 async function autoVerify() {
   if (!(await autoCooldownOk())) return null;
-  try {
-    const v = await captureVisual();
-    if (v) { await saveSession(v); return v; }
-  } catch (e) { /* se queda el botón */ }
-  return null;
+  let v = null;
+  try { v = await captureHidden(BASE + "/"); } catch (e) { v = null; }
+  if (!v && allowWindow()) {
+    try { v = await captureVisual(); } catch (e) { v = null; }
+  }
+  if (v) await saveSession(v);
+  return v;
 }
 
 export async function screen(arg) {
@@ -622,9 +638,11 @@ export async function screenEvent(arg) {
   if (ev !== "verify") return {};
   await dropSession();
   try {
-    await getSession(true, true);
+    await resolveVerify();
   } catch (e) {
-    return { toast: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
+    if (!(e && e.code === "not_found")) {
+      return { toast: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
+    }
   }
   return { toast: "Sesión verificada" };
 }
@@ -634,9 +652,11 @@ export async function action(arg) {
   if (key === "sess") {
     await dropSession();
     try {
-      await getSession(true, true);
+      await resolveVerify();
     } catch (e) {
-      return { message: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
+      if (!(e && e.code === "not_found")) {
+        return { message: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
+      }
     }
     return { message: "Sesión verificada." };
   }
