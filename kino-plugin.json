@@ -1,0 +1,75 @@
+{
+  "id": "kinora-web",
+  "name": "Kinora (propio)",
+  "version": "1.0.0",
+  "apiVersion": 20,
+  "entry": "plugin.js",
+  "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
+  "author": "tu-usuario",
+  "hosts": ["kinora.com.co"],
+  "streamHosts": "any",
+  "capabilities": ["search", "home", "browse", "episodes", "resolve"],
+  "browser": true,
+  "visualBrowser": true,
+  "categories": ["movies", "series", "anime"],
+  "color": "#4EA8DE",
+  "theme": {
+    "accent": "#4EA8DE",
+    "onAccent": "#0A1628",
+    "background": "#0A1628",
+    "surface": "#0F2036",
+    "highlight": "#86B2FF"
+  },
+  "discoverable": true,
+  "settings": [
+    {
+      "key": "sess",
+      "type": "action",
+      "label": "Verificar sesión",
+      "labelEn": "Verify session",
+      "confirm": "Se abrirá la web de Kinora para pasar la verificación. ¿Continuar?",
+      "confirmEn": "Kinora's site will open so you can pass the check. Continue?"
+    },
+    {
+      "key": "audioLang",
+      "type": "select",
+      "label": "Doblaje preferido",
+      "labelEn": "Preferred dub",
+      "hint": "Idioma que se intenta primero al reproducir",
+      "hintEn": "Language tried first when playing",
+      "options": [
+        { "value": "es-MX", "label": "Latino", "labelEn": "Latin Spanish" },
+        { "value": "es-ES", "label": "Castellano", "labelEn": "Castilian" },
+        { "value": "en", "label": "Inglés", "labelEn": "English" },
+        { "value": "pt-BR", "label": "Portugués", "labelEn": "Portuguese" }
+      ],
+      "default": "es-MX"
+    },
+    {
+      "key": "streamPath",
+      "type": "text",
+      "label": "Ruta del stream",
+      "labelEn": "Stream path",
+      "hint": "Si Kinora cambia el endpoint, corrígelo aquí",
+      "hintEn": "If Kinora changes the endpoint, fix it here",
+      "default": "/api/stream"
+    },
+    {
+      "key": "episodesPath",
+      "type": "text",
+      "label": "Ruta de episodios",
+      "labelEn": "Episodes path",
+      "default": "/api/episodes"
+    },
+    {
+      "key": "about",
+      "type": "help",
+      "label": "Acerca de",
+      "labelEn": "About",
+      "title": "Cómo funciona",
+      "titleEn": "How it works",
+      "body": "Usa la API pública de kinora.com.co con una sesión propia que se guarda en este aparato. Si deja de reproducir, pulsa Verificar sesión.",
+      "bodyEn": "Uses kinora.com.co's public API with its own session kept on this device. If playback stops, press Verify session."
+    }
+  ]
+}
