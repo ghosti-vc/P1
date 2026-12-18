@@ -5,15 +5,19 @@
 const BASE = "https://kinora.com.co";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "1.0.0";
+const VERSION = "1.2.0";
 
 const SESS_KEY = "sess";
 const SESS_TTL_MS = 25 * 60 * 1000;
+const AUTO_KEY = "autoAt";
+const AUTO_COOLDOWN_MS = 30 * 1000;
 const CLEARANCE = "cf_clearance";
 const UA_FALLBACK =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const LANGS = ["es-MX", "es-ES", "en", "pt-BR"];
+
+const AUTH_MSG = "Kinora necesita verificación. Abre el plugin y pulsa Verificar sesión.";
 
 function log(m) {
   try { kino.log("[kinora] " + m); } catch (e) { /* nada */ }
@@ -50,8 +54,27 @@ async function readSession() {
   } catch (e) { return null; }
 }
 
+async function saveSession(s) {
+  try { await kino.storage.set(SESS_KEY, s, SESS_TTL_MS * 2); } catch (e) { /* nada */ }
+}
+
 async function dropSession() {
   try { await kino.storage.remove(SESS_KEY); } catch (e) { /* nada */ }
+}
+
+async function requireSession() {
+  const s = await readSession();
+  if (s) return s;
+  throw kino.error("auth_required", AUTH_MSG);
+}
+
+async function autoCooldownOk() {
+  try {
+    const t = await kino.storage.get(AUTO_KEY);
+    if (t && Date.now() - Number(t) < AUTO_COOLDOWN_MS) return false;
+    await kino.storage.set(AUTO_KEY, Date.now(), 3600000);
+    return true;
+  } catch (e) { return true; }
 }
 
 async function captureHidden() {
@@ -91,13 +114,8 @@ async function getSession(force, visual) {
   if (!s && visual) {
     try { s = await captureVisual(); } catch (e) { s = null; }
   }
-  if (!s) {
-    throw kino.error(
-      "auth_required",
-      "Kinora pidió verificación. Entra al plugin, Ajustes y pulsa Verificar sesión."
-    );
-  }
-  try { await kino.storage.set(SESS_KEY, s, SESS_TTL_MS * 2); } catch (e) { /* nada */ }
+  if (!s) throw kino.error("auth_required", AUTH_MSG);
+  await saveSession(s);
   return s;
 }
 
@@ -127,49 +145,43 @@ function withParams(path, params) {
   return u.toString();
 }
 
-// capture: permite abrir página oculta (solo desde resolve)
 async function api(path, params, opt) {
   const o = opt || {};
-  const sess = await readSession();
-  if (!sess && o.capture) await getSession(false, false);
-  const s = (await readSession()) || sess;
+  const sess = await requireSession();
 
   const r = await kino.fetch(withParams(path, params), {
-    headers: apiHeaders(s),
+    headers: apiHeaders(sess),
     timeoutMs: o.timeoutMs || 12000
   });
 
-  if (r.status === 429) throw kino.error("rate_limited", "Kinora está recibiendo muchas peticiones");
+  if (r.status === 429) {
+    throw kino.error("rate_limited", "Kinora está recibiendo muchas peticiones");
+  }
 
   if (r.status === 401 || r.status === 403) {
     let body = null;
     try { body = await r.json(); } catch (e) { body = null; }
-    // El rechazo puede traer los idiomas disponibles: se devuelve tal cual.
-    if (body && (body.available_langs || (body.error && String(body.error).indexOf("no_sources") >= 0))) {
+    if (body && (body.available_langs ||
+        (body.error && String(body.error).indexOf("no_sources") >= 0))) {
       return body;
     }
     if (o.capture && !o.retried) {
       await dropSession();
       await getSession(true, false);
-      const p = Object.assign({}, o, { retried: true });
-      return api(path, params, p);
+      return api(path, params, Object.assign({}, o, { retried: true }));
     }
-    if (o.soft) return { ok: false, error: "visit_required" };
-    throw kino.error("auth_required", "Kinora rechazó la sesión (" + r.status + ")");
+    await dropSession();
+    throw kino.error("auth_required", "La sesión de Kinora caducó. Pulsa Verificar sesión.");
   }
 
-  if (!r.ok) {
-    if (o.soft) return { ok: false, error: "http_" + r.status };
-    throw kino.error("unavailable", "Kinora respondió " + r.status);
-  }
+  if (!r.ok) throw kino.error("unavailable", "Kinora respondió " + r.status);
 
   try { return await r.json(); } catch (e) {
-    if (o.soft) return { ok: false, error: "bad_json" };
     throw kino.error("unavailable", "Respuesta ilegible de Kinora");
   }
 }
 
-// ── mapeo de items ──────────────────────────────────────────────────
+// ── mapeo ───────────────────────────────────────────────────────────
 
 function kindOf(it) {
   const k = it.kind || it.media || it.type || "movie";
@@ -205,76 +217,13 @@ function mapItems(body) {
   return out;
 }
 
-// ── exports ─────────────────────────────────────────────────────────
-
-export async function search(arg) {
-  const q = (arg && arg.query) || "";
-  if (!q) return { items: [] };
-  const type = arg && arg.type === "series" ? "tv" : (arg && arg.type) || "all";
-  const body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 }, { soft: true });
-  return { items: mapItems(body) };
-}
-
-export async function home() {
-  const body = await api("/api/home", { ui_lang: "es-MX" }, { soft: true });
-  const rows = [];
-  if (body && body.hero) {
-    const hero = mapItems({ results: body.hero });
-    if (hero.length) rows.push({ key: "hero", title: "Destacado", items: hero.slice(0, 12) });
-  }
-  const src = (body && body.rows) || [];
-  for (let i = 0; i < src.length; i += 1) {
-    const row = src[i];
-    const items = mapItems({ results: row.items });
-    if (!items.length) continue;
-    rows.push({ key: String(row.key || "fila" + i), title: String(row.title || "Kinora"), items: items });
-  }
-  return { rows: rows };
-}
-
-export async function browse(arg) {
-  const media = (arg && arg.media) || "movie";
-  const body = await api(
-    "/api/browse",
-    { media: media, category: (arg && arg.category) || "all", batch: 1 },
-    { soft: true }
-  );
-  return { items: mapItems(body), cursor: body && body.next_cursor ? String(body.next_cursor) : undefined };
-}
-
-export async function episodes(ref) {
-  const r = parseRef(ref);
-  const path = cfg("episodesPath", "/api/episodes");
-  const body = await api(
-    path,
-    { media: "tv", id: r.id, audio: cfg("audioLang", "es-MX") },
-    { soft: true }
-  );
-  const src = (body && (body.episodes || body.results)) || [];
-  const out = [];
-  for (let i = 0; i < src.length; i += 1) {
-    const e = src[i];
-    if (!e) continue;
-    out.push({
-      season: Number(e.season || e.season_number || 1),
-      number: Number(e.episode || e.episode_number || e.number || i + 1),
-      title: e.title || e.name || "Episodio " + (i + 1),
-      overview: e.overview || undefined,
-      still: e.still || e.still_path || undefined,
-      airDate: e.date || e.air_date || undefined
-    });
-  }
-  return { episodes: out };
-}
-
 function parseRef(ref) {
   const raw = String(ref || "");
   const parts = raw.split("|");
   const head = parts[0].split(":");
   let lang = null;
   for (let i = 1; i < parts.length; i += 1) {
-    const p = parts[i];
-    if (p.indexOf("lang=") === 0) lang = p.slice(5);
+    if (parts[i].indexOf("lang=") === 0) lang = parts[i].slice(5);
   }
   const media = head[0] === "tv" || head[0] === "series" ? "tv" : "movie";
   return {
@@ -298,9 +247,94 @@ function absolutize(u) {
   return u.charAt(0) === "/" ? BASE + u : u;
 }
 
-// Verifica qué hay detrás de la URL: HLS (#EXT) o MP4 (ftyp).
+// ── catálogo ────────────────────────────────────────────────────────
+
+export async function search(arg) {
+  await requireSession();
+  const q = (arg && arg.query) || "";
+  if (!q) return { items: [] };
+  const type = arg && arg.type === "series" ? "tv" : (arg && arg.type) || "all";
+  const body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 });
+  return { items: mapItems(body) };
+}
+
+export async function home() {
+  await requireSession();
+  const body = await api("/api/home", { ui_lang: "es-MX" });
+  const rows = [];
+  if (body && body.hero) {
+    const hero = mapItems({ results: body.hero });
+    if (hero.length) rows.push({ key: "hero", title: "Destacado", items: hero.slice(0, 12) });
+  }
+  const src = (body && body.rows) || [];
+  for (let i = 0; i < src.length; i += 1) {
+    const row = src[i];
+    const items = mapItems({ results: row.items });
+    if (!items.length) continue;
+    rows.push({ key: String(row.key || "fila" + i), title: String(row.title || "Kinora"), items: items });
+  }
+  return { rows: rows };
+}
+
+export async function browse(arg) {
+  await requireSession();
+  const media = (arg && arg.media) || "movie";
+  const body = await api("/api/browse", {
+    media: media,
+    category: (arg && arg.category) || "all",
+    batch: 1
+  });
+  return {
+    items: mapItems(body),
+    cursor: body && body.next_cursor ? String(body.next_cursor) : undefined
+  };
+}
+
+export async function episodes(ref) {
+  await requireSession();
+  const r = parseRef(ref);
+  const path = cfg("episodesPath", "/api/detail");
+  const body = await api(path, { media: "tv", id: r.id });
+
+  const out = [];
+  const flat = (body && body.episodes) || [];
+  for (let i = 0; i < flat.length; i += 1) {
+    const e = flat[i];
+    if (!e) continue;
+    out.push({
+      season: Number(e.season || e.season_number || 1),
+      number: Number(e.episode || e.episode_number || i + 1),
+      title: e.title || e.name || "Episodio " + (i + 1),
+      overview: e.overview || undefined,
+      still: e.still || e.still_path || undefined
+    });
+  }
+  const seasons = (body && body.seasons) || [];
+  for (let s = 0; s < seasons.length; s += 1) {
+    const se = seasons[s] || {};
+    const eps = se.episodes || [];
+    for (let i = 0; i < eps.length; i += 1) {
+      const e = eps[i];
+      if (!e) continue;
+      out.push({
+        season: Number(se.season || se.number || 1),
+        number: Number(e.episode || e.episode_number || i + 1),
+        title: e.title || e.name || "Episodio " + (i + 1)
+      });
+    }
+  }
+  return { episodes: out };
+}
+
+// ── reproducción ────────────────────────────────────────────────────
+
 async function probe(url, mimeHint, cookie) {
-  const headers = { Accept: "*/*", Origin: BASE, Referer: BASE + "/", "User-Agent": UA_FALLBACK };
+  const headers = {
+    Accept: "*/*",
+    Origin: BASE,
+    Referer: BASE + "/",
+    "User-Agent": UA_FALLBACK
+  };
   if (cookie && url.indexOf(BASE + "/") === 0) headers.Cookie = cookie;
   let r;
   try {
@@ -313,13 +347,12 @@ async function probe(url, mimeHint, cookie) {
   if (!mime) {
     if (text.indexOf("#EXT") >= 0) mime = HLS;
     else if (text.indexOf("ftyp") >= 0) mime = MP4;
-    else if (text.indexOf("<html") >= 0) return null;
     else return null;
   }
   let quality = null;
   const m = /RESOLUTION=\s*\d+x(\d+)/i.exec(text);
   if (m) quality = Number(m[1]);
-  return { url: url, mime: mime, quality: quality, text: text };
+  return { url: url, mime: mime, quality: quality };
 }
 
 function streamCandidates(body) {
@@ -328,7 +361,9 @@ function streamCandidates(body) {
   if (Array.isArray(src)) {
     for (let i = 0; i < src.length; i += 1) if (src[i]) list.push(src[i]);
   }
-  if (body && (body.url || body.proxy_url)) list.push({ url: body.url, proxy_url: body.proxy_url, type: body.type });
+  if (body && (body.url || body.proxy_url)) {
+    list.push({ url: body.url, proxy_url: body.proxy_url, type: body.type });
+  }
   return list;
 }
 
@@ -359,7 +394,7 @@ export async function resolve(ref) {
       lastError = e;
       continue;
     }
-    if (!body || body.ok === false) { lastError = null; continue; }
+    if (!body || body.ok === false) continue;
 
     const cands = streamCandidates(body);
     const picks = [];
@@ -367,8 +402,7 @@ export async function resolve(ref) {
       const raw = cands[c].proxy_url || cands[c].url || "";
       if (!raw) continue;
       const hint = cands[c].type === "mp4" ? MP4 : null;
-      const url = absolutize(raw);
-      const p = await probe(url, hint, sess.cookie);
+      const p = await probe(absolutize(raw), hint, sess.cookie);
       if (p) picks.push(p);
     }
     if (!picks.length) continue;
@@ -425,6 +459,60 @@ export async function sign(arg) {
   return { headers: headers };
 }
 
+// ── pantalla ────────────────────────────────────────────────────────
+
+// Intenta abrir la ventana sola al entrar. Kino solo la deja desde pulsación,
+// así que si la rechaza se sigue con el botón.
+async function autoVerify() {
+  if (!(await autoCooldownOk())) return null;
+  try {
+    const v = await captureVisual();
+    if (v) { await saveSession(v); return v; }
+  } catch (e) { /* se queda el botón */ }
+  return null;
+}
+
+export async function screen(arg) {
+  let s = await readSession();
+  if (!s) s = await autoVerify();
+  const ok = !!s;
+  return {
+    root: {
+      type: "col",
+      padding: 16,
+      gap: 12,
+      children: [
+        { type: "text", style: "h2", text: "Kinora" },
+        {
+          type: "text",
+          text: ok
+            ? "Sesión activa. Ya puedes buscar y reproducir."
+            : "Sin sesión. Kinora pide una verificación antes de mostrar el catálogo."
+        },
+        {
+          type: "button",
+          label: ok ? "Renovar sesión" : "Verificar sesión",
+          variant: "primary",
+          fill: true,
+          onTap: { event: "verify" }
+        }
+      ]
+    }
+  };
+}
+
+export async function screenEvent(arg) {
+  const ev = arg && arg.event;
+  if (ev !== "verify") return {};
+  await dropSession();
+  try {
+    await getSession(true, true);
+  } catch (e) {
+    return { toast: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
+  }
+  return { toast: "Sesión verificada" };
+}
+
 export async function action(arg) {
   const key = arg && arg.key;
   if (key === "sess") {
@@ -432,7 +520,7 @@ export async function action(arg) {
     try {
       await getSession(true, true);
     } catch (e) {
-      return { message: "No se pudo verificar: " + ((e && e.userMessage) || (e && e.message) || "error") };
+      return { message: "No se pudo verificar: " + ((e && e.userMessage) || "error") };
     }
     return { message: "Sesión verificada." };
   }
