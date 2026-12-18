@@ -1,7 +1,7 @@
 {
   "id": "keflix",
   "name": "Keflix+",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 13,
   "description": "Catálogo de Keflix: películas y series en español latino.",
   "entry": "plugin.js",
