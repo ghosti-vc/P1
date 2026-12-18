@@ -100,14 +100,12 @@ function toItem(c) {
 export async function search(q) {
   const needle = String((q && q.q) || "").trim().toLowerCase();
   const arr = await catalog();
-  const out = arr.filter(function (c) {
+  return arr.filter(function (c) {
     if (!needle) return true;
     const t = String(c.title || "").toLowerCase();
     const g = String(c.genres || "").toLowerCase();
     return t.indexOf(needle) >= 0 || g.indexOf(needle) >= 0;
   }).slice(0, 80).map(toItem);
-  if (!out.length) throw kino.error("not_found", "sin resultados");
-  return out;
 }
 
 export async function home() {
