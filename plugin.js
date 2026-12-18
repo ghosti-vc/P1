@@ -5,7 +5,7 @@
 const BASE = "https://kinora.com.co";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 const SESS_KEY = "sess";
 const SESS_TTL_MS = 25 * 60 * 1000;
@@ -217,6 +217,21 @@ function mapItems(body) {
   return out;
 }
 
+const VERIFY_ID = "verify";
+
+function verifyItem() {
+  return {
+    id: VERIFY_ID,
+    title: "Verificar sesión",
+    kind: "movie",
+    overview: "Kinora pide una verificación antes de mostrar el catálogo. Toca aquí."
+  };
+}
+
+function verifyRow() {
+  return { rows: [{ key: "verify", title: "Kinora", items: [verifyItem()] }] };
+}
+
 function parseRef(ref) {
   const raw = String(ref || "");
   const parts = raw.split("|");
@@ -244,23 +259,37 @@ function langOrder(preferred) {
 
 function absolutize(u) {
   if (!u) return "";
-  return u.charAt(0) === "/" ? BASE + u : u;
+  return u.charAt(0) === BASE ? u : u.charAt(0) === "/" ? BASE + u : u;
 }
 
 // ── catálogo ────────────────────────────────────────────────────────
 
 export async function search(arg) {
-  await requireSession();
   const q = (arg && arg.query) || "";
   if (!q) return { items: [] };
+  const s = await readSession();
+  if (!s) return { items: [verifyItem()] };
   const type = arg && arg.type === "series" ? "tv" : (arg && arg.type) || "all";
-  const body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 });
+  let body;
+  try {
+    body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 });
+  } catch (e) {
+    if (e && e.code === "auth_required") return { items: [verifyItem()] };
+    throw e;
+  }
   return { items: mapItems(body) };
 }
 
 export async function home() {
-  await requireSession();
-  const body = await api("/api/home", { ui_lang: "es-MX" });
+  const s = await readSession();
+  if (!s) return verifyRow();
+  let body;
+  try {
+    body = await api("/api/home", { ui_lang: "es-MX" });
+  } catch (e) {
+    if (e && e.code === "auth_required") return verifyRow();
+    throw e;
+  }
   const rows = [];
   if (body && body.hero) {
     const hero = mapItems({ results: body.hero });
@@ -367,8 +396,16 @@ function streamCandidates(body) {
   return list;
 }
 
+async function resolveVerify() {
+  const v = await captureVisual();
+  if (!v) throw kino.error("auth_required", "No se pudo verificar la sesión");
+  await saveSession(v);
+  throw kino.error("not_found", "Sesión verificada. Vuelve a Inicio.");
+}
+
 export async function resolve(ref) {
   const r = parseRef(ref);
+  if (r.id === VERIFY_ID) return resolveVerify();
   if (!r.id) throw kino.error("not_found", "Título sin identificador");
 
   const sess = await getSession(false, true);
@@ -461,8 +498,6 @@ export async function sign(arg) {
 
 // ── pantalla ────────────────────────────────────────────────────────
 
-// Intenta abrir la ventana sola al entrar. Kino solo la deja desde pulsación,
-// así que si la rechaza se sigue con el botón.
 async function autoVerify() {
   if (!(await autoCooldownOk())) return null;
   try {
