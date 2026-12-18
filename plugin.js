@@ -23,9 +23,9 @@ function log(m) {
   try { kino.log("[kinora] " + m); } catch (e) { /* nada */ }
 }
 
-function cfg(key, fallback) {
+async function cfg(key, fallback) {
   try {
-    const v = kino.config[key];
+    const v = await kino.config.get(key);
     return v === undefined || v === null || v === "" ? fallback : v;
   } catch (e) { return fallback; }
 }
@@ -194,6 +194,7 @@ function toItem(it) {
   const kind = kindOf(it);
   const out = {
     id: String(it.id),
+    ref: (kind === "series" ? "tv:" : "movie:") + String(it.id),
     title: String(it.title || it.name || "Sin título"),
     kind: kind,
     year: it.year || (it.date ? Number(String(it.date).slice(0, 4)) : undefined),
@@ -222,6 +223,7 @@ const VERIFY_ID = "verify";
 function verifyItem() {
   return {
     id: VERIFY_ID,
+    ref: "movie:" + VERIFY_ID,
     title: "Verificar sesión",
     kind: "movie",
     overview: "Kinora pide una verificación antes de mostrar el catálogo. Toca aquí."
@@ -229,7 +231,7 @@ function verifyItem() {
 }
 
 function verifyRow() {
-  return { rows: [{ key: "verify", title: "Kinora", items: [verifyItem()] }] };
+  return [{ id: "verify", title: "Kinora", items: [verifyItem()] }];
 }
 
 function parseRef(ref) {
@@ -265,19 +267,19 @@ function absolutize(u) {
 // ── catálogo ────────────────────────────────────────────────────────
 
 export async function search(arg) {
-  const q = (arg && arg.query) || "";
-  if (!q) return { items: [] };
+  const q = (arg && (arg.q || arg.query)) || (typeof arg === "string" ? arg : "");
+  if (!q) return [];
   const s = await readSession();
-  if (!s) return { items: [verifyItem()] };
+  if (!s) return [verifyItem()];
   const type = arg && arg.type === "series" ? "tv" : (arg && arg.type) || "all";
   let body;
   try {
     body = await api("/api/search", { q: q, type: type, audio: "all", batch: 1 });
   } catch (e) {
-    if (e && e.code === "auth_required") return { items: [verifyItem()] };
+    if (e && e.code === "auth_required") return [verifyItem()];
     throw e;
   }
-  return { items: mapItems(body) };
+  return mapItems(body);
 }
 
 export async function home() {
@@ -293,36 +295,38 @@ export async function home() {
   const rows = [];
   if (body && body.hero) {
     const hero = mapItems({ results: body.hero });
-    if (hero.length) rows.push({ key: "hero", title: "Destacado", items: hero.slice(0, 12) });
+    if (hero.length) rows.push({ id: "hero", title: "Destacado", items: hero.slice(0, 12) });
   }
   const src = (body && body.rows) || [];
   for (let i = 0; i < src.length; i += 1) {
     const row = src[i];
     const items = mapItems({ results: row.items });
     if (!items.length) continue;
-    rows.push({ key: String(row.key || "fila" + i), title: String(row.title || "Kinora"), items: items });
+    rows.push({ id: String(row.key || "fila" + i).replace(/[^A-Za-z0-9._~-]/g, "_"), title: String(row.title || "Kinora"), items: items });
   }
-  return { rows: rows };
+  return rows;
 }
 
-export async function browse(arg) {
+export async function browse(ref, cursor) {
   await requireSession();
-  const media = (arg && arg.media) || "movie";
+  const parts = String(ref || "").split(":");
+  const media = parts[0] === "tv" ? "tv" : "movie";
   const body = await api("/api/browse", {
     media: media,
-    category: (arg && arg.category) || "all",
+    category: parts[1] || "all",
+    cursor: cursor || undefined,
     batch: 1
   });
   return {
     items: mapItems(body),
-    cursor: body && body.next_cursor ? String(body.next_cursor) : undefined
+    next: body && body.next_cursor ? String(body.next_cursor) : null
   };
 }
 
 export async function episodes(ref) {
   await requireSession();
   const r = parseRef(ref);
-  const path = cfg("episodesPath", "/api/detail");
+  const path = await cfg("episodesPath", "/api/detail");
   const body = await api(path, { media: "tv", id: r.id });
 
   const out = [];
@@ -330,9 +334,12 @@ export async function episodes(ref) {
   for (let i = 0; i < flat.length; i += 1) {
     const e = flat[i];
     if (!e) continue;
+    const sn = Number(e.season || e.season_number || 1);
+    const nn = Number(e.episode || e.episode_number || i + 1);
     out.push({
-      season: Number(e.season || e.season_number || 1),
-      number: Number(e.episode || e.episode_number || i + 1),
+      season: sn,
+      number: nn,
+      ref: "tv:" + r.id + ":" + sn + ":" + nn,
       title: e.title || e.name || "Episodio " + (i + 1),
       overview: e.overview || undefined,
       still: e.still || e.still_path || undefined
@@ -345,9 +352,12 @@ export async function episodes(ref) {
     for (let i = 0; i < eps.length; i += 1) {
       const e = eps[i];
       if (!e) continue;
+      const sn2 = Number(se.season || se.number || 1);
+      const nn2 = Number(e.episode || e.episode_number || i + 1);
       out.push({
-        season: Number(se.season || se.number || 1),
-        number: Number(e.episode || e.episode_number || i + 1),
+        season: sn2,
+        number: nn2,
+        ref: "tv:" + r.id + ":" + sn2 + ":" + nn2,
         title: e.title || e.name || "Episodio " + (i + 1)
       });
     }
@@ -409,8 +419,8 @@ export async function resolve(ref) {
   if (!r.id) throw kino.error("not_found", "Título sin identificador");
 
   const sess = await getSession(false, true);
-  const path = cfg("streamPath", "/api/stream");
-  const langs = langOrder(r.lang || cfg("audioLang", "es-MX"));
+  const path = await cfg("streamPath", "/api/stream");
+  const langs = langOrder(r.lang || await cfg("audioLang", "es-MX"));
 
   let lastError = null;
   for (let i = 0; i < langs.length; i += 1) {
