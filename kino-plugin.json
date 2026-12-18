@@ -1,7 +1,7 @@
 {
   "id": "kinora-web",
   "name": "Kinora (propio)",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Kinora por la API de la web, con sesión propia. Películas, series y anime.",
@@ -29,12 +29,21 @@
   "discoverable": true,
   "settings": [
     {
+      "key": "noWindow",
+      "type": "toggle",
+      "label": "Sin ventana visible",
+      "labelEn": "No visible window",
+      "hint": "Solo intenta la verificación en la página oculta",
+      "hintEn": "Only tries verification in the hidden page",
+      "default": false
+    },
+    {
       "key": "sess",
       "type": "action",
       "label": "Verificar sesión",
       "labelEn": "Verify session",
-      "confirm": "Se abrirá la web de Kinora para pasar la verificación. ¿Continuar?",
-      "confirmEn": "Kinora's site will open so you can pass the check. Continue?"
+      "confirm": "Se intentará la verificación en la página oculta. ¿Continuar?",
+      "confirmEn": "Verification will be tried in the hidden page. Continue?"
     },
     {
       "key": "watchPath",
@@ -83,8 +92,8 @@
       "labelEn": "About",
       "title": "Cómo funciona",
       "titleEn": "How it works",
-      "body": "Abre la página del título en una ventana oculta y captura el vídeo que pide el propio reproductor de Kinora. Si no lo consigue, pide el stream a la API con la sesión.",
-      "bodyEn": "Opens the title page in a hidden window and captures the video the Kinora player itself requests. If that fails, it asks the API for the stream with the session."
+      "body": "Verifica en una página oculta, sin ventana, salvo que la actives o falles. Luego captura el vídeo que pide el reproductor del propio Kinora.",
+      "bodyEn": "Verifies in a hidden page, with no window, unless you enable it or it fails. Then it captures the video the Kinora player itself requests."
     }
   ]
 }
