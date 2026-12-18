@@ -9,4 +9,4 @@
   "streamHosts": "any",
   "fetchHosts": "any",
   "capabilities": ["search", "home", "browse", "episodes", "resolve", "byteSource", "storageLarge"]
-}
+} 
