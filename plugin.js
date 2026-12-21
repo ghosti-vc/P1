@@ -25,8 +25,9 @@ function esSerie(x) {
   return /serie|anime|tv/i.test(String(x.type || "") + " " + String(x.url || ""));
 }
 
-async function get(url, extra) {
+async function get(url, extra, intento) {
   const r = await kino.fetch(url, { headers: Object.assign({}, HEAD, extra || {}), timeoutMs: 15000 });
+  if (r.status === 403 && !intento) { await kino.sleep(1200); return get(url, extra, 1); }
   if (r.status === 429) throw kino.error("rate_limited", "SoloLatino está recibiendo muchas peticiones");
   if (!r.ok) throw kino.error("unavailable", "SoloLatino respondió " + r.status);
   return r;
@@ -180,6 +181,68 @@ function mediasEn(texto) {
   return out;
 }
 
+
+function ctxBotones(html) {
+  const out = [];
+  const re = /<[a-z]+\b[^>]*data-player-token=["']([^"']+)["'][^>]*>/gi;
+  let m;
+  while ((m = re.exec(html)) && out.length < 8) {
+    const attrs = m[0].replace(/data-player-token=["'][^"']+["']/i, "").replace(/\s+/g, " ");
+    out.push({ token: m[1], attrs: attrs.slice(0, 260) });
+  }
+  return out;
+}
+
+function csrfDe(html) {
+  const meta = (html.match(/<meta[^>]*name=["']csrf-token["'][^>]*content=["']([^"']+)/i) || html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i) || [])[1] || "";
+  let xsrf = "";
+  try { xsrf = decodeURIComponent(kino.cookies.get(BASE + "/", "XSRF-TOKEN") || ""); } catch (e) { xsrf = ""; }
+  return { meta: meta, xsrf: xsrf };
+}
+
+// El sitio pide el reproductor con POST /api/player-url { t: data-player-token }.
+async function porApi(meta, ref) {
+  const botones = ctxBotones(meta.html);
+  kino.log("botones " + botones.length + ": " + botones.map((b) => b.attrs).join(" || ").slice(0, 900));
+  if (!botones.length) return null;
+  const c = csrfDe(meta.html);
+  const pref = botones.slice().sort((a, b) => (/lat|esp|mx|dub/i.test(b.attrs) ? 1 : 0) - (/lat|esp|mx|dub/i.test(a.attrs) ? 1 : 0));
+  const headers = {
+    "User-Agent": UA, Accept: "application/json", "Content-Type": "application/json",
+    "X-Requested-With": "XMLHttpRequest", Origin: BASE, Referer: abs(ref)
+  };
+  if (c.meta) headers["X-CSRF-TOKEN"] = c.meta;
+  if (c.xsrf) headers["X-XSRF-TOKEN"] = c.xsrf;
+  const medios = [];
+  let ultimo = "";
+  for (let i = 0; i < pref.length && i < 4; i += 1) {
+    let r;
+    try {
+      r = await kino.fetch(BASE + "/api/player-url", { method: "POST", headers: headers, body: JSON.stringify({ t: pref[i].token }), timeoutMs: 15000 });
+    } catch (e) { kino.log("player-url error: " + String((e && e.message) || e)); continue; }
+    const txt = await r.text();
+    kino.log("player-url #" + i + " status=" + r.status + " csrf=" + (c.meta ? "meta" : "-") + "/" + (c.xsrf ? "xsrf" : "-") + " cuerpo=" + txt.slice(0, 300));
+    ultimo = txt.slice(0, 120);
+    let j = null;
+    try { j = JSON.parse(txt); } catch (e) { j = null; }
+    const u = j && (j.url || (j.data && j.data.url));
+    if (!u) continue;
+    const url = abs(plano(u));
+    const directos = mediasEn(url);
+    if (directos.length) { medios.push({ url: directos[0], page: BASE + "/" }); continue; }
+    try {
+      const pr = await kino.fetch(url, { headers: { "User-Agent": UA, Referer: BASE + "/", Accept: "text/html,*/*" }, timeoutMs: 15000 });
+      const ph = await pr.text();
+      const med = mediasEn(ph);
+      kino.log("player-page " + url.slice(0, 110) + " status=" + pr.status + " bytes=" + ph.length + " medios=" + med.length);
+      if (med.length) { med.slice(0, 3).forEach((m) => medios.push({ url: m, page: url })); }
+      else kino.log("player-page inicio: " + ph.replace(/\s+/g, " ").slice(0, 600) + " | scripts: " + (ph.match(/<script[^>]*src=["'][^"']+/gi) || []).slice(0, 4).join(" ").slice(0, 300));
+    } catch (e) { kino.log("player-page error: " + String((e && e.message) || e)); }
+    if (medios.length) break;
+  }
+  return medios.length ? medios : null;
+}
+
 async function porReproductor(meta, ref) {
   const url = meta.players.filter((u) => /\.php|\/e\/|\/v\//i.test(u))[0] || meta.players[0];
   if (!url) return null;
@@ -321,6 +384,22 @@ export async function resolve(ref) {
   kino.log("ficha " + ruta(ref) + " imdb=" + (meta.imdb || "-") + " reproductores=" + meta.players.length + " " + meta.players.slice(0, 2).join(" ").slice(0, 300));
   const headersEmbed = { "User-Agent": UA, Referer: EMBED + "/", Origin: EMBED };
   const mimeDe = (u) => (/\.mp4(\?|$)/i.test(u) ? MP4 : HLS);
+
+  // 0) la API del sitio con el token de la ficha
+  try {
+    const ms = await porApi(meta, ref);
+    if (ms) {
+      const main = ms[0];
+      return {
+        url: main.url, mime: mimeDe(main.url),
+        headers: { "User-Agent": UA, Referer: main.page || (BASE + "/") },
+        label: "SoloLatino",
+        alternatives: ms.slice(1, 5).map((o) => ({ url: o.url, mime: mimeDe(o.url), label: "Alterno" }))
+      };
+    }
+  } catch (e) {
+    kino.log("api del sitio falló: " + String((e && (e.message || e.code)) || e));
+  }
 
   // 1) el reproductor actual del sitio
   try {
