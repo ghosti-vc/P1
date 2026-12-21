@@ -32,70 +32,67 @@ async function get(url, extra) {
   return r;
 }
 
-function mapear(data) {
-  const arr = Array.isArray(data) ? data
-    : (data && (data.results || data.data || data.items || data.suggestions)) || [];
+function limpiar(t) {
+  return String(t || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+}
+const SECC = /^\/(pelicula|peliculas|serie|series|anime|animes|movie|movies|tv|ver|film|films)\//i;
+
+// Lee las tarjetas de una página del sitio: enlaces a fichas con su título y carátula.
+function tarjetas(html) {
   const out = [];
-  (Array.isArray(arr) ? arr : []).forEach((x) => {
-    if (!x || !(x.url || x.link || x.permalink) || x.type === "person") return;
-    const u = x.url || x.link || x.permalink;
+  const vistos = new Set();
+  const re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const p = ruta(m[1].split("#")[0].split("?")[0]);
+    if (!SECC.test(p) || /\/temporada[-/]/.test(p) || p.split("/").filter(Boolean).length < 2) continue;
+    if (vistos.has(p)) continue;
+    const tag = m[0];
+    const inner = m[2];
+    const img = (inner.match(/<img\b[^>]*>/i) || [""])[0];
+    const poster = (img.match(/(?:data-src|data-lazy-src|src)=["']([^"']+)["']/i) || [])[1];
+    const alt = (img.match(/alt=["']([^"']*)["']/i) || [])[1];
+    const attrTitle = (tag.match(/\stitle=["']([^"']+)["']/i) || [])[1];
+    let title = limpiar(attrTitle || alt || inner);
+    if (!title || title.length > 140) continue;
+    vistos.add(p);
+    const y = title.match(/\((\d{4})\)\s*$/);
     out.push({
-      id: idDe(u),
-      ref: ruta(u),
-      title: String(x.title || x.name || "Sin título"),
-      kind: esSerie({ type: x.type, url: u }) ? "series" : "movie",
-      year: x.year ? Number(String(x.year).slice(0, 4)) || undefined : undefined,
-      poster: (x.poster || x.image || x.thumb) ? abs(x.poster || x.image || x.thumb) : undefined
+      id: idDe(p),
+      ref: p,
+      title: y ? title.replace(/\s*\(\d{4}\)\s*$/, "") : title,
+      kind: /^\/(serie|series|anime|animes|tv)\//i.test(p) ? "series" : "movie",
+      year: y ? Number(y[1]) : undefined,
+      poster: poster && !/^data:/.test(poster) ? abs(poster) : undefined
     });
-  });
+  }
   return out;
 }
 
-async function diagnostico() {
-  try {
-    const r = await kino.fetch(BASE + "/", { headers: HEAD, timeoutMs: 15000 });
-    const html = await r.text();
-    kino.log("diag inicio status=" + r.status + " bytes=" + html.length);
-    const forms = (html.match(/<form[^>]*>/gi) || []).slice(0, 4).join(" | ");
-    kino.log("diag forms: " + forms.slice(0, 400));
-    const apis = Array.from(new Set(html.match(/["'`][^"'`\s]*\/(?:api|wp-json|ajax|search|buscar)[^"'`\s]*["'`]/gi) || [])).slice(0, 12);
-    kino.log("diag rutas: " + apis.join(" ").slice(0, 600));
-    const hrefs = Array.from(new Set((html.match(/href="\/[a-z0-9-]+\/[^"]{3,60}"/gi) || []))).slice(0, 12);
-    kino.log("diag enlaces: " + hrefs.join(" ").slice(0, 600));
-  } catch (e) { kino.log("diag falló: " + String((e && e.message) || e)); }
+function hist(html) {
+  const c = {};
+  (html.match(/href=["'](?:https?:\/\/sololatino\.net)?\/([a-z0-9-]+)\/[^"'#?]{2,}/gi) || []).forEach((h) => {
+    const k = (h.match(/\/([a-z0-9-]+)\//i) || [])[1];
+    if (k) c[k] = (c[k] || 0) + 1;
+  });
+  return Object.keys(c).sort((x, y) => c[y] - c[x]).slice(0, 12).map((k) => k + "=" + c[k]).join(" ");
+}
+
+async function pagina(path) {
+  const r = await get(BASE + path);
+  const html = await r.text();
+  const t = tarjetas(html);
+  kino.log("pagina " + path + " bytes=" + html.length + " tarjetas=" + t.length + " secciones: " + hist(html));
+  if (!t.length) {
+    const ej = (html.match(/<a\b[^>]*href=["'][^"']*\/[a-z-]+\/[^"']+["'][^>]*>/gi) || []).slice(0, 6).join(" ");
+    kino.log("pagina sin tarjetas, ejemplo de enlaces: " + ej.slice(0, 500));
+  }
+  return t;
 }
 
 async function sugerir(q) {
-  const enc = encodeURIComponent(q);
-  const rutas = [
-    "/api/search/suggest?q=" + enc,
-    "/api/search?q=" + enc,
-    "/api/search/suggest?query=" + enc,
-    "/api/suggest?q=" + enc
-  ];
-  const estados = [];
-  for (let i = 0; i < rutas.length; i += 1) {
-    try {
-      const r = await kino.fetch(BASE + rutas[i], {
-        headers: Object.assign({}, HEAD, { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }),
-        timeoutMs: 15000
-      });
-      estados.push(rutas[i].split("?")[0] + "=" + r.status);
-      if (r.status === 429) throw kino.error("rate_limited", "SoloLatino está recibiendo muchas peticiones");
-      if (!r.ok) continue;
-      let data = null;
-      try { data = await r.json(); } catch (e) { continue; }
-      const out = mapear(data);
-      kino.log("buscar " + rutas[i].split("?")[0] + " items=" + out.length);
-      if (out.length || i === rutas.length - 1) return out;
-    } catch (e) {
-      if (e && e.code === "rate_limited") throw e;
-      estados.push(rutas[i].split("?")[0] + "=err");
-    }
-  }
-  kino.log("buscar sin respuesta: " + estados.join(" "));
-  await diagnostico();
-  throw kino.error("unavailable", "SoloLatino cambió su búsqueda");
+  return pagina("/buscar?q=" + encodeURIComponent(q));
 }
 
 export async function search(arg) {
@@ -105,19 +102,17 @@ export async function search(arg) {
 }
 
 export async function home() {
-  const letras = ["a", "e", "o", "l", "s", "m"];
-  const listas = await Promise.all(letras.map((q) => sugerir(q).catch(() => [])));
-  const vistos = new Set();
-  const pelis = [];
-  const series = [];
-  listas.forEach((l) => l.forEach((it) => {
-    if (vistos.has(it.id)) return;
-    vistos.add(it.id);
-    (it.kind === "series" ? series : pelis).push(it);
-  }));
+  const fuentes = [
+    ["recientes", "Recientes", "/buscar?sort=a%C3%B1o-desc"],
+    ["valoradas", "Mejor valoradas", "/buscar?sort=rating"]
+  ];
+  const res = await Promise.all(fuentes.map((f) => pagina(f[2]).catch((e) => {
+    kino.log("inicio " + f[0] + " falló: " + String((e && (e.message || e.code)) || e));
+    return [];
+  })));
   const rows = [];
-  if (pelis.length) rows.push({ id: "peliculas", title: "Películas", items: pelis.slice(0, 40) });
-  if (series.length) rows.push({ id: "series", title: "Series y animes", items: series.slice(0, 40) });
+  fuentes.forEach((f, i) => { if (res[i].length) rows.push({ id: f[0], title: f[1], items: res[i].slice(0, 40) }); });
+  if (!rows.length) throw kino.error("unavailable", "No se pudo leer el inicio de SoloLatino");
   return rows;
 }
 
@@ -141,14 +136,16 @@ export async function episodes(ref) {
   const html = await r.text();
   const out = [];
   const vistos = new Set();
-  const re = /href="([^"]*\/temporada\/(\d+)\/capitulo\/(\d+)[^"]*)"/g;
+  const re = /href=["']([^"']*\/temporada[-/](\d+)\/(?:episodio|capitulo)[-/](\d+)[^"']*)["']/gi;
   let m;
   while ((m = re.exec(html))) {
-    const p = ruta(m[1]);
+    const p = ruta(m[1].split("#")[0].split("?")[0]);
     if (vistos.has(p)) continue;
     vistos.add(p);
     out.push({ season: Number(m[2]), number: Number(m[3]), ref: p, title: "Temporada " + m[2] + " · Episodio " + m[3] });
   }
+  out.sort((a, b) => a.season - b.season || a.number - b.number);
+  kino.log("episodios " + ruta(ref) + " encontrados=" + out.length);
   if (!out.length) out.push({ season: 1, number: 1, ref: ruta(ref), title: "Ver" });
   return { episodes: out };
 }
@@ -207,8 +204,11 @@ function calidad(u, name) {
 
 export async function resolve(ref) {
   const meta = await leer(ref);
-  if (!meta.imdb) throw kino.error("not_found", "No se encontró el título en SoloLatino");
-  const se = String(ref).match(/temporada\/(\d+)\/capitulo\/(\d+)/);
+  if (!meta.imdb) {
+    kino.log("ficha sin imdb: " + ruta(ref) + " bytes=" + meta.html.length + " imdbMention=" + /imdb/i.test(meta.html) + " embed=" + (meta.html.match(/embed[a-z0-9.-]*\.[a-z]+\/[^"'\s]{0,60}/i) || ["-"])[0]);
+    throw kino.error("not_found", "No se encontró el título en SoloLatino");
+  }
+  const se = String(ref).match(/temporada[-/](\d+)\/(?:episodio|capitulo)[-/](\d+)/i);
   const destino = se ? EMBED + "/f/" + meta.imdb + "-" + se[1] + "x" + se[2] : EMBED + "/f/" + meta.imdb;
   const lista = await servidores(destino);
   if (!lista.length) throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
