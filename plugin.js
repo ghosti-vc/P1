@@ -48,14 +48,25 @@ function tarjetas(html) {
     const p = ruta(m[1].split("#")[0].split("?")[0]);
     if (!SECC.test(p) || /\/temporada[-/]/.test(p) || p.split("/").filter(Boolean).length < 2) continue;
     if (vistos.has(p)) continue;
-    const tag = m[0];
+    const tag = (m[0].match(/^<a\b[^>]*>/i) || [m[0]])[0];
     const inner = m[2];
     const img = (inner.match(/<img\b[^>]*>/i) || [""])[0];
     const poster = (img.match(/(?:data-src|data-lazy-src|src)=["']([^"']+)["']/i) || [])[1];
     const alt = (img.match(/alt=["']([^"']*)["']/i) || [])[1];
     const attrTitle = (tag.match(/\stitle=["']([^"']+)["']/i) || [])[1];
-    let title = limpiar(attrTitle || alt || inner);
-    if (!title || title.length > 140) continue;
+    const head = (inner.match(/<(?:h[1-6]|strong|b)\b[^>]*>([\s\S]*?)<\/(?:h[1-6]|strong|b)>/i) || [])[1];
+    const claseT = (inner.match(/<[^>]*class=["'][^"']*(?:title|titulo|name)[^"']*["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i) || [])[1];
+    let title = "";
+    [attrTitle, alt, head, claseT, inner].forEach((c) => {
+      if (title) return;
+      const t = limpiar(c).replace(/\b(Favorito|Favoritos|Agregar|Añadir|Ver ahora|Ver)\b/gi, " ").replace(/\s+/g, " ").trim();
+      if (t.length >= 2 && t.length <= 140) title = t;
+    });
+    if (!title) {
+      const slug = p.split("/").filter(Boolean).pop() || "";
+      title = slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    if (!title) continue;
     vistos.add(p);
     const y = title.match(/\((\d{4})\)\s*$/);
     out.push({
@@ -150,7 +161,11 @@ function plano(t) {
 function reproductores(html) {
   const h = plano(html);
   const out = [];
-  (h.match(/(?:https?:)?\/\/[a-z0-9.-]*pelisserieshoy\.com[^"'\s<>\\)]*/gi) || []).forEach((u) => {
+  (h.match(/data-resolved-url=["']([^"']+)["']/gi) || []).forEach((a) => {
+    const u = (a.match(/=["']([^"']+)/) || [])[1];
+    if (u && /^(https?:)?\/\//i.test(u)) out.push(u.indexOf("//") === 0 ? "https:" + u : u);
+  });
+  (h.match(/(?:https?:)?\/\/[a-z0-9.-]*pelisserieshoy\.com\/[^"'\s<>\\)]+/gi) || []).forEach((u) => {
     const f = u.indexOf("//") === 0 ? "https:" + u : u;
     if (out.indexOf(f) < 0) out.push(f);
   });
@@ -305,6 +320,18 @@ export async function resolve(ref) {
       };
     }
   }
+  const H = plano(meta.html);
+  const apis = Array.from(new Set(H.match(/["'`]\/(?:api|ajax|player|embed|ver)[a-zA-Z0-9_\/.?=&-]{0,70}["'`]/g) || [])).slice(0, 15).join(" ");
+  kino.log("ficha rutas: " + apis.slice(0, 600));
+  const uso = [];
+  const reT = /.{0,160}(?:playerToken|player-token|data-resolved-url|resolvedUrl|\.dataset)[^"'=]{0,200}/g;
+  let mt;
+  while ((mt = reT.exec(H)) && uso.length < 4) {
+    if (/data-player-token=["']eyJ/.test(mt[0])) continue;
+    uso.push(mt[0].replace(/\s+/g, " ").slice(0, 420));
+  }
+  kino.log("ficha js: " + uso.join(" || ").slice(0, 1500));
+  kino.log("ficha resolved: " + ((H.match(/data-resolved-url=["']([^"']*)/) || [])[1] || "(vacío)").slice(0, 160));
   const pistas = (plano(meta.html).match(/(?:data-[a-z-]*(?:player|embed|url|src|video)[a-z-]*|iframe[^>]*src)=["'][^"']{5,120}/gi) || []).slice(0, 8).join(" | ");
   kino.log("ficha sin video: pistas " + pistas.slice(0, 700));
   throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
