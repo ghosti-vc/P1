@@ -101,19 +101,85 @@ export async function search(arg) {
   return sugerir(q);
 }
 
+async function soloPeliculas() {
+  const cand = ["/peliculas", "/buscar?tipo=pelicula", "/buscar?type=movie", "/buscar?tipo=peliculas", "/pelicula"];
+  for (let i = 0; i < cand.length; i += 1) {
+    try {
+      const t = (await pagina(cand[i])).filter((x) => x.kind === "movie");
+      kino.log("peliculas " + cand[i] + " -> " + t.length);
+      if (t.length >= 5) return t;
+    } catch (e) {
+      kino.log("peliculas " + cand[i] + " falló: " + String((e && (e.message || e.code)) || e));
+    }
+  }
+  return [];
+}
+
 export async function home() {
   const fuentes = [
     ["recientes", "Recientes", "/buscar?sort=a%C3%B1o-desc"],
     ["valoradas", "Mejor valoradas", "/buscar?sort=rating"]
   ];
-  const res = await Promise.all(fuentes.map((f) => pagina(f[2]).catch((e) => {
-    kino.log("inicio " + f[0] + " falló: " + String((e && (e.message || e.code)) || e));
-    return [];
-  })));
+  const [res, pelis] = await Promise.all([
+    Promise.all(fuentes.map((f) => pagina(f[2]).catch((e) => {
+      kino.log("inicio " + f[0] + " falló: " + String((e && (e.message || e.code)) || e));
+      return [];
+    }))),
+    soloPeliculas()
+  ]);
   const rows = [];
+  if (pelis.length) rows.push({ id: "peliculas", title: "Películas", items: pelis.slice(0, 40) });
   fuentes.forEach((f, i) => { if (res[i].length) rows.push({ id: f[0], title: f[1], items: res[i].slice(0, 40) }); });
   if (!rows.length) throw kino.error("unavailable", "No se pudo leer el inicio de SoloLatino");
+  // cómo se llaman los filtros del sitio (para las próximas versiones)
+  try {
+    const r = await get(BASE + "/");
+    const h = await r.text();
+    const nav = Array.from(new Set((h.match(/href=["'](?:https?:\/\/sololatino\.net)?\/[a-z0-9-]{3,20}\/?["']/gi) || []))).slice(0, 25).join(" ");
+    kino.log("menu: " + nav.slice(0, 700));
+    const bq = Array.from(new Set((h.match(/buscar\?[^"'\s<>]{3,60}/gi) || []))).slice(0, 20).join(" ");
+    kino.log("filtros: " + bq.slice(0, 700));
+  } catch (e) { /* solo diagnóstico */ }
   return rows;
+}
+
+
+function plano(t) {
+  return String(t || "").replace(/\\u002F/gi, "/").replace(/\\\//g, "/").replace(/&amp;/g, "&");
+}
+function reproductores(html) {
+  const h = plano(html);
+  const out = [];
+  (h.match(/(?:https?:)?\/\/[a-z0-9.-]*pelisserieshoy\.com[^"'\s<>\\)]*/gi) || []).forEach((u) => {
+    const f = u.indexOf("//") === 0 ? "https:" + u : u;
+    if (out.indexOf(f) < 0) out.push(f);
+  });
+  return out;
+}
+function mediasEn(texto) {
+  const h = plano(texto);
+  const out = [];
+  (h.match(/https?:\/\/[^"'\s<>\\)]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\)]*)?/gi) || []).forEach((u) => {
+    if (out.indexOf(u) < 0) out.push(u);
+  });
+  return out;
+}
+
+async function porReproductor(meta, ref) {
+  const url = meta.players.filter((u) => /\.php|\/e\/|\/v\//i.test(u))[0] || meta.players[0];
+  if (!url) return null;
+  kino.log("reproductor " + url.slice(0, 160));
+  const r = await kino.fetch(url, { headers: { "User-Agent": UA, Referer: BASE + "/", Accept: "text/html,*/*" }, timeoutMs: 15000 });
+  const h = await r.text();
+  const med = mediasEn(h);
+  kino.log("reproductor status=" + r.status + " bytes=" + h.length + " medios=" + med.length +
+    " scripts=" + (h.match(/<script[^>]*src=["'][^"']+/gi) || []).slice(0, 5).join(" ").slice(0, 300) +
+    " eval=" + /eval\(function/.test(h) + " iframes=" + (h.match(/<iframe[^>]*src=["'][^"']+/gi) || []).slice(0, 3).join(" ").slice(0, 300));
+  if (!med.length) {
+    kino.log("reproductor inicio: " + h.replace(/\s+/g, " ").slice(0, 700));
+    return null;
+  }
+  return { url: url, medios: med, ref: url };
 }
 
 async function leer(ref) {
@@ -124,6 +190,7 @@ async function leer(ref) {
   const uno = (re) => (html.match(re) || [])[1] || "";
   const meta = {
     imdb: uno(/imdb\.com\/title\/(tt\d+)/),
+    players: reproductores(html),
     html: html
   };
   if (FICHAS.size > 40) FICHAS.delete(FICHAS.keys().next().value);
@@ -204,24 +271,41 @@ function calidad(u, name) {
 
 export async function resolve(ref) {
   const meta = await leer(ref);
-  if (!meta.imdb) {
-    kino.log("ficha sin imdb: " + ruta(ref) + " bytes=" + meta.html.length + " imdbMention=" + /imdb/i.test(meta.html) + " embed=" + (meta.html.match(/embed[a-z0-9.-]*\.[a-z]+\/[^"'\s]{0,60}/i) || ["-"])[0]);
-    throw kino.error("not_found", "No se encontró el título en SoloLatino");
-  }
-  const se = String(ref).match(/temporada[-/](\d+)\/(?:episodio|capitulo)[-/](\d+)/i);
-  const destino = se ? EMBED + "/f/" + meta.imdb + "-" + se[1] + "x" + se[2] : EMBED + "/f/" + meta.imdb;
-  const lista = await servidores(destino);
-  if (!lista.length) throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
-  lista.sort((a, b) => calidad(b.url, b.name) - calidad(a.url, a.name));
-  const headers = { "User-Agent": UA, Referer: EMBED + "/", Origin: EMBED };
+  kino.log("ficha " + ruta(ref) + " imdb=" + (meta.imdb || "-") + " reproductores=" + meta.players.length + " " + meta.players.slice(0, 2).join(" ").slice(0, 300));
+  const headersEmbed = { "User-Agent": UA, Referer: EMBED + "/", Origin: EMBED };
   const mimeDe = (u) => (/\.mp4(\?|$)/i.test(u) ? MP4 : HLS);
-  const q = (o) => (calidad(o.url, o.name) ? calidad(o.url, o.name) + "p" : "auto");
-  const main = lista[0];
-  return {
-    url: main.url,
-    mime: mimeDe(main.url),
-    headers: headers,
-    label: q(main) + " · SoloLatino",
-    alternatives: lista.slice(1, 6).map((o) => ({ url: o.url, mime: mimeDe(o.url), label: q(o) + (o.name ? " " + o.name : "") }))
-  };
+
+  // 1) el reproductor actual del sitio
+  try {
+    const rp = await porReproductor(meta, ref);
+    if (rp) {
+      const h = { "User-Agent": UA, Referer: rp.url };
+      const main = rp.medios[0];
+      return {
+        url: main, mime: mimeDe(main), headers: h, label: "SoloLatino",
+        alternatives: rp.medios.slice(1, 5).map((u) => ({ url: u, mime: mimeDe(u), label: "Alterno" }))
+      };
+    }
+  } catch (e) {
+    kino.log("reproductor falló: " + String((e && (e.message || e.code)) || e));
+  }
+
+  // 2) el método anterior (IMDb + embed69)
+  if (meta.imdb) {
+    const se = String(ref).match(/temporada[-/](\d+)\/(?:episodio|capitulo)[-/](\d+)/i);
+    const destino = se ? EMBED + "/f/" + meta.imdb + "-" + se[1] + "x" + se[2] : EMBED + "/f/" + meta.imdb;
+    const lista = await servidores(destino);
+    if (lista.length) {
+      lista.sort((a, b) => calidad(b.url, b.name) - calidad(a.url, a.name));
+      const q = (o) => (calidad(o.url, o.name) ? calidad(o.url, o.name) + "p" : "auto");
+      const main = lista[0];
+      return {
+        url: main.url, mime: mimeDe(main.url), headers: headersEmbed, label: q(main) + " · SoloLatino",
+        alternatives: lista.slice(1, 6).map((o) => ({ url: o.url, mime: mimeDe(o.url), label: q(o) + (o.name ? " " + o.name : "") }))
+      };
+    }
+  }
+  const pistas = (plano(meta.html).match(/(?:data-[a-z-]*(?:player|embed|url|src|video)[a-z-]*|iframe[^>]*src)=["'][^"']{5,120}/gi) || []).slice(0, 8).join(" | ");
+  kino.log("ficha sin video: pistas " + pistas.slice(0, 700));
+  throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
 }
