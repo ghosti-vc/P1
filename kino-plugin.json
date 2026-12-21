@@ -1,7 +1,7 @@
 {
   "id": "sololatino",
   "name": "SoloLatino",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "apiVersion": 4,
   "entry": "plugin.js",
   "description": "Películas, series y animes en latino.",
