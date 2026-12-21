@@ -1,13 +1,25 @@
 {
   "id": "sololatino",
   "name": "SoloLatino",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 4,
   "entry": "plugin.js",
   "description": "Películas, series y animes en latino.",
   "author": "ghosti-vc",
-  "hosts": ["sololatino.net", "embed69.org"],
+  "hosts": [
+    "sololatino.net",
+    "embed69.org"
+  ],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "episodes", "resolve"],
-  "categories": ["movies", "series", "anime"]
+  "capabilities": [
+    "search",
+    "home",
+    "episodes",
+    "resolve"
+  ],
+  "categories": [
+    "movies",
+    "series",
+    "anime"
+  ]
 }
