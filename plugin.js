@@ -197,6 +197,38 @@ async function porReproductor(meta, ref) {
   return { url: url, medios: med, ref: url };
 }
 
+
+let DIAGJS = false;
+// El sitio carga su código desde archivos externos: aquí se ve qué hace con data-player-token.
+async function diagnosticoJs(html) {
+  if (DIAGJS) return;
+  DIAGJS = true;
+  try {
+    const H = plano(html);
+    const srcs = Array.from(new Set((H.match(/<script[^>]*\ssrc=["']([^"']+)["']/gi) || [])
+      .map((t) => (t.match(/src=["']([^"']+)/i) || [])[1])
+      .filter((u) => u && !/cloudflare|google|gtag|analytics|adsbygoogle/i.test(u))));
+    kino.log("js archivos: " + srcs.join(" ").slice(0, 700));
+    for (let i = 0; i < srcs.length && i < 6; i += 1) {
+      const u = abs(srcs[i]);
+      if (u.indexOf(BASE) !== 0) continue;
+      try {
+        const r = await kino.fetch(u, { headers: Object.assign({}, HEAD, { Accept: "*/*" }), timeoutMs: 15000, maxBytes: 1500000 });
+        const t = await r.text();
+        const hits = [];
+        const re = /.{0,220}(?:player[-_ ]?token|playerToken|pelisserieshoy|resolved[-_]?url).{0,380}/gi;
+        let m;
+        while ((m = re.exec(t)) && hits.length < 3) hits.push(m[0].replace(/\s+/g, " "));
+        const apis = Array.from(new Set(t.match(/["'`]\/api\/[a-zA-Z0-9_\/.-]{2,60}/g) || [])).slice(0, 25).join(" ");
+        kino.log("js " + srcs[i].slice(0, 80) + " status=" + r.status + " bytes=" + t.length + " apis=" + apis.slice(0, 500));
+        if (hits.length) kino.log("js uso: " + hits.join(" ## ").slice(0, 1600));
+      } catch (e) {
+        kino.log("js " + srcs[i].slice(0, 60) + " falló: " + String((e && (e.message || e.code)) || e));
+      }
+    }
+  } catch (e) { kino.log("diagnóstico js falló: " + String((e && e.message) || e)); }
+}
+
 async function leer(ref) {
   const key = ruta(ref);
   if (FICHAS.has(key)) return FICHAS.get(key);
@@ -320,6 +352,7 @@ export async function resolve(ref) {
       };
     }
   }
+  await diagnosticoJs(meta.html);
   const H = plano(meta.html);
   const apis = Array.from(new Set(H.match(/["'`]\/(?:api|ajax|player|embed|ver)[a-zA-Z0-9_\/.?=&-]{0,70}["'`]/g) || [])).slice(0, 15).join(" ");
   kino.log("ficha rutas: " + apis.slice(0, 600));
