@@ -343,3 +343,4 @@ export async function resolve(ref) {
   kino.log("ficha sin video: pistas " + pistas.slice(0, 700));
   throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
 }
+ 
