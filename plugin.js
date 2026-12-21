@@ -37,7 +37,7 @@ function limpiar(t) {
   return String(t || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'")
     .replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 }
-const SECC = /^\/(pelicula|peliculas|serie|series|anime|animes|movie|movies|tv|ver|film|films)\//i;
+const SECC = /^\/(pelicula|peliculas|serie|series|anime|animes|dorama|doramas|movie|movies|tv|ver|film|films)\//i;
 
 // Lee las tarjetas de una página del sitio: enlaces a fichas con su título y carátula.
 function tarjetas(html) {
@@ -74,7 +74,7 @@ function tarjetas(html) {
       id: idDe(p),
       ref: p,
       title: y ? title.replace(/\s*\(\d{4}\)\s*$/, "") : title,
-      kind: /^\/(serie|series|anime|animes|tv)\//i.test(p) ? "series" : "movie",
+      kind: /^\/(serie|series|anime|animes|dorama|doramas|tv)\//i.test(p) ? "series" : "movie",
       year: y ? Number(y[1]) : undefined,
       poster: poster && !/^data:/.test(poster) ? abs(poster) : undefined
     });
@@ -129,140 +129,26 @@ async function soloPeliculas() {
 
 export async function home() {
   const fuentes = [
+    ["peliculas", "Películas", "/peliculas"],
+    ["series", "Series", "/series"],
+    ["animes", "Animes", "/animes"],
+    ["doramas", "Doramas", "/doramas"],
     ["recientes", "Recientes", "/buscar?sort=a%C3%B1o-desc"],
     ["valoradas", "Mejor valoradas", "/buscar?sort=rating"]
   ];
-  const [res, pelis] = await Promise.all([
-    Promise.all(fuentes.map((f) => pagina(f[2]).catch((e) => {
-      kino.log("inicio " + f[0] + " falló: " + String((e && (e.message || e.code)) || e));
-      return [];
-    }))),
-    soloPeliculas()
-  ]);
+  const res = await Promise.all(fuentes.map((f) => pagina(f[2]).catch((e) => {
+    kino.log("inicio " + f[0] + " falló: " + String((e && (e.message || e.code)) || e));
+    return [];
+  })));
   const rows = [];
-  if (pelis.length) rows.push({ id: "peliculas", title: "Películas", items: pelis.slice(0, 40) });
-  fuentes.forEach((f, i) => { if (res[i].length) rows.push({ id: f[0], title: f[1], items: res[i].slice(0, 40) }); });
+  fuentes.forEach((f, i) => {
+    let items = res[i];
+    if (f[0] === "peliculas") items = items.filter((x) => x.kind === "movie");
+    if (items.length) rows.push({ id: f[0], title: f[1], items: items.slice(0, 48) });
+  });
   if (!rows.length) throw kino.error("unavailable", "No se pudo leer el inicio de SoloLatino");
-  // cómo se llaman los filtros del sitio (para las próximas versiones)
-  try {
-    const r = await get(BASE + "/");
-    const h = await r.text();
-    const nav = Array.from(new Set((h.match(/href=["'](?:https?:\/\/sololatino\.net)?\/[a-z0-9-]{3,20}\/?["']/gi) || []))).slice(0, 25).join(" ");
-    kino.log("menu: " + nav.slice(0, 700));
-    const bq = Array.from(new Set((h.match(/buscar\?[^"'\s<>]{3,60}/gi) || []))).slice(0, 20).join(" ");
-    kino.log("filtros: " + bq.slice(0, 700));
-  } catch (e) { /* solo diagnóstico */ }
   return rows;
 }
-
-
-function plano(t) {
-  return String(t || "").replace(/\\u002F/gi, "/").replace(/\\\//g, "/").replace(/&amp;/g, "&");
-}
-function reproductores(html) {
-  const h = plano(html);
-  const out = [];
-  (h.match(/data-resolved-url=["']([^"']+)["']/gi) || []).forEach((a) => {
-    const u = (a.match(/=["']([^"']+)/) || [])[1];
-    if (u && /^(https?:)?\/\//i.test(u)) out.push(u.indexOf("//") === 0 ? "https:" + u : u);
-  });
-  (h.match(/(?:https?:)?\/\/[a-z0-9.-]*pelisserieshoy\.com\/[^"'\s<>\\)]+/gi) || []).forEach((u) => {
-    const f = u.indexOf("//") === 0 ? "https:" + u : u;
-    if (out.indexOf(f) < 0) out.push(f);
-  });
-  return out;
-}
-function mediasEn(texto) {
-  const h = plano(texto);
-  const out = [];
-  (h.match(/https?:\/\/[^"'\s<>\\)]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\)]*)?/gi) || []).forEach((u) => {
-    if (out.indexOf(u) < 0) out.push(u);
-  });
-  return out;
-}
-
-
-function ctxBotones(html) {
-  const out = [];
-  const re = /<[a-z]+\b[^>]*data-player-token=["']([^"']+)["'][^>]*>/gi;
-  let m;
-  while ((m = re.exec(html)) && out.length < 8) {
-    const attrs = m[0].replace(/data-player-token=["'][^"']+["']/i, "").replace(/\s+/g, " ");
-    out.push({ token: m[1], attrs: attrs.slice(0, 260) });
-  }
-  return out;
-}
-
-function csrfDe(html) {
-  const meta = (html.match(/<meta[^>]*name=["']csrf-token["'][^>]*content=["']([^"']+)/i) || html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i) || [])[1] || "";
-  let xsrf = "";
-  try { xsrf = decodeURIComponent(kino.cookies.get(BASE + "/", "XSRF-TOKEN") || ""); } catch (e) { xsrf = ""; }
-  return { meta: meta, xsrf: xsrf };
-}
-
-// El sitio pide el reproductor con POST /api/player-url { t: data-player-token }.
-async function porApi(meta, ref) {
-  const botones = ctxBotones(meta.html);
-  kino.log("botones " + botones.length + ": " + botones.map((b) => b.attrs).join(" || ").slice(0, 900));
-  if (!botones.length) return null;
-  const etq = (meta.html.match(/<button[^>]*data-server-btn[^>]*>[\s\S]{0,160}?<\/button>/gi) || []).map((x) => limpiar(x)).join(" | ");
-  const grp = (meta.html.match(/<[a-z]+[^>]*data-lang-group[^>]*>/gi) || []).join(" ").replace(/\s+/g, " ");
-  kino.log("servidores: " + etq.slice(0, 300) + " grupos: " + grp.slice(0, 300));
-  const c = csrfDe(meta.html);
-  const pref = botones.slice().sort((a, b) => (/lat|esp|mx|dub/i.test(b.attrs) ? 1 : 0) - (/lat|esp|mx|dub/i.test(a.attrs) ? 1 : 0));
-  const headers = {
-    "User-Agent": UA, Accept: "application/json", "Content-Type": "application/json",
-    "X-Requested-With": "XMLHttpRequest", Origin: BASE, Referer: abs(ref)
-  };
-  if (c.meta) headers["X-CSRF-TOKEN"] = c.meta;
-  if (c.xsrf) headers["X-XSRF-TOKEN"] = c.xsrf;
-  const medios = [];
-  let ultimo = "";
-  for (let i = 0; i < pref.length && i < 4; i += 1) {
-    let r;
-    try {
-      r = await kino.fetch(BASE + "/api/player-url", { method: "POST", headers: headers, body: JSON.stringify({ t: pref[i].token }), timeoutMs: 15000 });
-    } catch (e) { kino.log("player-url error: " + String((e && e.message) || e)); continue; }
-    const txt = await r.text();
-    kino.log("player-url #" + i + " status=" + r.status + " csrf=" + (c.meta ? "meta" : "-") + "/" + (c.xsrf ? "xsrf" : "-") + " cuerpo=" + txt.slice(0, 300));
-    ultimo = txt.slice(0, 120);
-    let j = null;
-    try { j = JSON.parse(txt); } catch (e) { j = null; }
-    const u = j && (j.url || (j.data && j.data.url));
-    if (!u) continue;
-    const url = abs(plano(u));
-    const directos = mediasEn(url);
-    if (directos.length) { medios.push({ url: directos[0], page: BASE + "/" }); continue; }
-    try {
-      const pr = await kino.fetch(url, { headers: { "User-Agent": UA, Referer: BASE + "/", Accept: "text/html,*/*" }, timeoutMs: 15000 });
-      const ph = await pr.text();
-      const med = mediasEn(ph);
-      kino.log("player-page " + url.slice(0, 110) + " status=" + pr.status + " bytes=" + ph.length + " medios=" + med.length);
-      if (med.length) { med.slice(0, 3).forEach((m) => medios.push({ url: m, page: url })); }
-      else kino.log("player-page inicio: " + ph.replace(/\s+/g, " ").slice(0, 600) + " | scripts: " + (ph.match(/<script[^>]*src=["'][^"']+/gi) || []).slice(0, 4).join(" ").slice(0, 300));
-    } catch (e) { kino.log("player-page error: " + String((e && e.message) || e)); }
-    if (medios.length) break;
-  }
-  return medios.length ? medios : null;
-}
-
-async function porReproductor(meta, ref) {
-  const url = meta.players.filter((u) => /\.php|\/e\/|\/v\//i.test(u))[0] || meta.players[0];
-  if (!url) return null;
-  kino.log("reproductor " + url.slice(0, 160));
-  const r = await kino.fetch(url, { headers: { "User-Agent": UA, Referer: BASE + "/", Accept: "text/html,*/*" }, timeoutMs: 15000 });
-  const h = await r.text();
-  const med = mediasEn(h);
-  kino.log("reproductor status=" + r.status + " bytes=" + h.length + " medios=" + med.length +
-    " scripts=" + (h.match(/<script[^>]*src=["'][^"']+/gi) || []).slice(0, 5).join(" ").slice(0, 300) +
-    " eval=" + /eval\(function/.test(h) + " iframes=" + (h.match(/<iframe[^>]*src=["'][^"']+/gi) || []).slice(0, 3).join(" ").slice(0, 300));
-  if (!med.length) {
-    kino.log("reproductor inicio: " + h.replace(/\s+/g, " ").slice(0, 700));
-    return null;
-  }
-  return { url: url, medios: med, ref: url };
-}
-
 
 let DIAGJS = false;
 // El sitio carga su código desde archivos externos: aquí se ve qué hace con data-player-token.
@@ -286,9 +172,11 @@ async function diagnosticoJs(html) {
           const k = t.search(re);
           if (k >= 0) hits.push(t.slice(Math.max(0, k - antes), k + largo).replace(/\s+/g, " "));
         };
-        corta(/async function H\(/, 0, 1100);
-        corta(/async function s\(d\)/, 0, 1700);
-        corta(/\/api\/player-embed/, 300, 700);
+        corta(/function ct\(/, 0, 1600);
+        corta(/(?:function ce\(|const ce=|ce=function|ce=\()/, 0, 1600);
+        corta(/(?:function he\(|const he=|he=async)/, 0, 900);
+        corta(/(?:function W\(|const W=)/, 0, 400);
+        corta(/(?:function me\(|const me=)/, 0, 300);
         const apis = Array.from(new Set(t.match(/["'`]\/api\/[a-zA-Z0-9_\/.-]{2,60}/g) || [])).slice(0, 25).join(" ");
         kino.log("js " + srcs[i].slice(0, 80) + " status=" + r.status + " bytes=" + t.length + " apis=" + apis.slice(0, 500));
         hits.forEach((h, n) => kino.log("js trozo " + n + ": " + h.slice(0, 1800)));
