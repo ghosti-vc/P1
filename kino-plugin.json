@@ -1,14 +1,16 @@
 {
   "id": "sololatino",
   "name": "SoloLatino",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "apiVersion": 4,
   "entry": "plugin.js",
   "description": "Películas, series y animes en latino.",
   "author": "ghosti-vc",
   "hosts": [
     "sololatino.net",
-    "embed69.org"
+    "embed69.org",
+    "pelisserieshoy.com",
+    "player.pelisserieshoy.com"
   ],
   "streamHosts": "any",
   "capabilities": [
