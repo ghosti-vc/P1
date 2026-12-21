@@ -32,24 +32,70 @@ async function get(url, extra) {
   return r;
 }
 
-async function sugerir(q) {
-  const r = await get(BASE + "/api/search/suggest?q=" + encodeURIComponent(q),
-    { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" });
-  let data;
-  try { data = await r.json(); } catch (e) { throw kino.error("unavailable", "Respuesta ilegible"); }
+function mapear(data) {
+  const arr = Array.isArray(data) ? data
+    : (data && (data.results || data.data || data.items || data.suggestions)) || [];
   const out = [];
-  (Array.isArray(data) ? data : []).forEach((x) => {
-    if (!x || !x.url || x.type === "person") return;
+  (Array.isArray(arr) ? arr : []).forEach((x) => {
+    if (!x || !(x.url || x.link || x.permalink) || x.type === "person") return;
+    const u = x.url || x.link || x.permalink;
     out.push({
-      id: idDe(x.url),
-      ref: ruta(x.url),
-      title: String(x.title || "Sin título"),
-      kind: esSerie(x) ? "series" : "movie",
+      id: idDe(u),
+      ref: ruta(u),
+      title: String(x.title || x.name || "Sin título"),
+      kind: esSerie({ type: x.type, url: u }) ? "series" : "movie",
       year: x.year ? Number(String(x.year).slice(0, 4)) || undefined : undefined,
-      poster: x.poster ? abs(x.poster) : undefined
+      poster: (x.poster || x.image || x.thumb) ? abs(x.poster || x.image || x.thumb) : undefined
     });
   });
   return out;
+}
+
+async function diagnostico() {
+  try {
+    const r = await kino.fetch(BASE + "/", { headers: HEAD, timeoutMs: 15000 });
+    const html = await r.text();
+    kino.log("diag inicio status=" + r.status + " bytes=" + html.length);
+    const forms = (html.match(/<form[^>]*>/gi) || []).slice(0, 4).join(" | ");
+    kino.log("diag forms: " + forms.slice(0, 400));
+    const apis = Array.from(new Set(html.match(/["'`][^"'`\s]*\/(?:api|wp-json|ajax|search|buscar)[^"'`\s]*["'`]/gi) || [])).slice(0, 12);
+    kino.log("diag rutas: " + apis.join(" ").slice(0, 600));
+    const hrefs = Array.from(new Set((html.match(/href="\/[a-z0-9-]+\/[^"]{3,60}"/gi) || []))).slice(0, 12);
+    kino.log("diag enlaces: " + hrefs.join(" ").slice(0, 600));
+  } catch (e) { kino.log("diag falló: " + String((e && e.message) || e)); }
+}
+
+async function sugerir(q) {
+  const enc = encodeURIComponent(q);
+  const rutas = [
+    "/api/search/suggest?q=" + enc,
+    "/api/search?q=" + enc,
+    "/api/search/suggest?query=" + enc,
+    "/api/suggest?q=" + enc
+  ];
+  const estados = [];
+  for (let i = 0; i < rutas.length; i += 1) {
+    try {
+      const r = await kino.fetch(BASE + rutas[i], {
+        headers: Object.assign({}, HEAD, { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }),
+        timeoutMs: 15000
+      });
+      estados.push(rutas[i].split("?")[0] + "=" + r.status);
+      if (r.status === 429) throw kino.error("rate_limited", "SoloLatino está recibiendo muchas peticiones");
+      if (!r.ok) continue;
+      let data = null;
+      try { data = await r.json(); } catch (e) { continue; }
+      const out = mapear(data);
+      kino.log("buscar " + rutas[i].split("?")[0] + " items=" + out.length);
+      if (out.length || i === rutas.length - 1) return out;
+    } catch (e) {
+      if (e && e.code === "rate_limited") throw e;
+      estados.push(rutas[i].split("?")[0] + "=err");
+    }
+  }
+  kino.log("buscar sin respuesta: " + estados.join(" "));
+  await diagnostico();
+  throw kino.error("unavailable", "SoloLatino cambió su búsqueda");
 }
 
 export async function search(arg) {
