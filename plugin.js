@@ -29,6 +29,7 @@ async function get(url, extra, intento) {
   const r = await kino.fetch(url, { headers: Object.assign({}, HEAD, extra || {}), timeoutMs: 15000 });
   if (r.status === 403 && !intento) { await kino.sleep(1200); return get(url, extra, 1); }
   if (r.status === 429) throw kino.error("rate_limited", "SoloLatino está recibiendo muchas peticiones");
+  if (r.status === 403) throw kino.error("geo_blocked", "SoloLatino respondió 403", { userMessage: "SoloLatino bloqueó la petición. Espera un momento y reintenta." });
   if (!r.ok) throw kino.error("unavailable", "SoloLatino respondió " + r.status);
   return r;
 }
@@ -343,4 +344,56 @@ export async function resolve(ref) {
   kino.log("ficha sin video: pistas " + pistas.slice(0, 700));
   throw kino.error("not_found", "SoloLatino no entregó enlaces para este título");
 }
- 
+
+// ---- Piezas que faltaban (la 1.4.0 las llamaba pero no estaban definidas) ----
+
+// Texto de la página con las comillas y símbolos HTML ya convertidos, para poder buscar con expresiones.
+function plano(html) {
+  return String(html || "").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+
+// Direcciones de reproductores incrustados en la ficha (solo direcciones, nunca tokens).
+function reproductores(html) {
+  const H = plano(html);
+  const out = [];
+  const poner = (u) => {
+    u = String(u || "").trim();
+    if (!u || /^(data:|javascript:|about:)/i.test(u)) return;
+    if (/\.(jpe?g|png|webp|gif|svg|css|js)(\?|$)/i.test(u)) return;
+    const a = abs(u.indexOf("//") === 0 ? "https:" + u : u);
+    if (out.indexOf(a) < 0) out.push(a);
+  };
+  (H.match(/<iframe\b[^>]*>/gi) || []).forEach((t) => {
+    poner((t.match(/\s(?:data-src|data-lazy-src|src)=["']([^"']+)["']/i) || [])[1]);
+  });
+  (H.match(/data-(?:embed|player|video)-?(?:url|src)?=["'](https?:[^"']+|\/\/[^"']+)["']/gi) || []).forEach((t) => {
+    poner((t.match(/=["']([^"']+)["']/) || [])[1]);
+  });
+  return out.slice(0, 8);
+}
+
+// La API propia del sitio: no se conoce su forma, así que se omite y se usan los otros métodos.
+async function porApi(meta, ref) {
+  return null;
+}
+
+// Abre cada reproductor de la ficha y busca dentro un enlace directo .m3u8 o .mp4.
+async function porReproductor(meta, ref) {
+  const lista = (meta.players || []).slice(0, 4);
+  for (let i = 0; i < lista.length; i += 1) {
+    try {
+      const r = await kino.fetch(lista[i], { headers: { "User-Agent": UA, Referer: BASE + "/", Accept: "text/html,*/*" }, timeoutMs: 15000 });
+      if (!r.ok) continue;
+      const t = plano(await r.text()).replace(/\\\//g, "/");
+      const medios = [];
+      (t.match(/https?:\/\/[^"'\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?/gi) || []).forEach((u) => {
+        if (medios.indexOf(u) < 0) medios.push(u);
+      });
+      if (medios.length) return { url: lista[i], medios: medios };
+    } catch (e) {
+      kino.log("reproductor " + i + " falló: " + String((e && (e.message || e.code)) || e));
+    }
+  }
+  return null;
+}
