@@ -1,12 +1,13 @@
 {
-  "id": "keflix",
-  "name": "Keflix+",
-  "version": "1.1.1",
-  "apiVersion": 13,
-  "description": "Catálogo de Keflix: películas y series en español latino.",
+  "id": "sololatino",
+  "name": "SoloLatino",
+  "version": "1.0.0",
+  "apiVersion": 4,
   "entry": "plugin.js",
-  "hosts": ["script.google.com", "script.googleusercontent.com", "www.keflix.xyz", "hugh.cdn.rumble.cloud", "1a-1791.com", "rumble.com", "image.tmdb.org"],
+  "description": "Películas, series y animes en latino.",
+  "author": "ghosti-vc",
+  "hosts": ["sololatino.net", "embed69.org"],
   "streamHosts": "any",
-  "fetchHosts": "any",
-  "capabilities": ["search", "home", "browse", "episodes", "resolve", "byteSource", "storageLarge"]
+  "capabilities": ["search", "home", "episodes", "resolve"],
+  "categories": ["movies", "series", "anime"]
 }
