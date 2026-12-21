@@ -205,6 +205,9 @@ async function porApi(meta, ref) {
   const botones = ctxBotones(meta.html);
   kino.log("botones " + botones.length + ": " + botones.map((b) => b.attrs).join(" || ").slice(0, 900));
   if (!botones.length) return null;
+  const etq = (meta.html.match(/<button[^>]*data-server-btn[^>]*>[\s\S]{0,160}?<\/button>/gi) || []).map((x) => limpiar(x)).join(" | ");
+  const grp = (meta.html.match(/<[a-z]+[^>]*data-lang-group[^>]*>/gi) || []).join(" ").replace(/\s+/g, " ");
+  kino.log("servidores: " + etq.slice(0, 300) + " grupos: " + grp.slice(0, 300));
   const c = csrfDe(meta.html);
   const pref = botones.slice().sort((a, b) => (/lat|esp|mx|dub/i.test(b.attrs) ? 1 : 0) - (/lat|esp|mx|dub/i.test(a.attrs) ? 1 : 0));
   const headers = {
@@ -279,12 +282,16 @@ async function diagnosticoJs(html) {
         const r = await kino.fetch(u, { headers: Object.assign({}, HEAD, { Accept: "*/*" }), timeoutMs: 15000, maxBytes: 1500000 });
         const t = await r.text();
         const hits = [];
-        const re = /.{0,220}(?:player[-_ ]?token|playerToken|pelisserieshoy|resolved[-_]?url).{0,380}/gi;
-        let m;
-        while ((m = re.exec(t)) && hits.length < 3) hits.push(m[0].replace(/\s+/g, " "));
+        const corta = (re, antes, largo) => {
+          const k = t.search(re);
+          if (k >= 0) hits.push(t.slice(Math.max(0, k - antes), k + largo).replace(/\s+/g, " "));
+        };
+        corta(/async function H\(/, 0, 1100);
+        corta(/async function s\(d\)/, 0, 1700);
+        corta(/\/api\/player-embed/, 300, 700);
         const apis = Array.from(new Set(t.match(/["'`]\/api\/[a-zA-Z0-9_\/.-]{2,60}/g) || [])).slice(0, 25).join(" ");
         kino.log("js " + srcs[i].slice(0, 80) + " status=" + r.status + " bytes=" + t.length + " apis=" + apis.slice(0, 500));
-        if (hits.length) kino.log("js uso: " + hits.join(" ## ").slice(0, 1600));
+        hits.forEach((h, n) => kino.log("js trozo " + n + ": " + h.slice(0, 1800)));
       } catch (e) {
         kino.log("js " + srcs[i].slice(0, 60) + " falló: " + String((e && (e.message || e.code)) || e));
       }
