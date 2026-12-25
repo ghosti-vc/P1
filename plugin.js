@@ -1,5 +1,4 @@
-cd ~/cdev/p
-cat > plugin.js <<'EOF'
+
 const API = "https://colegialasdeverdad.com/wp-json/cdev/v1/";
 const SITE = "https://colegialasdeverdad.com/";
 const PLAYER = "https://colegialasdeverdad.vip/index.php";
@@ -339,6 +338,3 @@ export async function read(arg) {
   if (u8.length > length) u8 = u8.subarray(0, length);
   return { bytes: b64(u8) };
 }
-EOF
-cp plugin.js t.mjs && node --check t.mjs && echo SINTAXIS_OK
-node ~/kino/kit/sdk/validate.mjs ~/cdev/p
