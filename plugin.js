@@ -70,6 +70,8 @@ function mins(d) {
   return Math.max(1, Math.round(s / 60));
 }
 
+function qRef(q) { return "q:" + b64u(q); }
+
 async function req(url, opt) {
   const o = opt || {};
   const h = { "User-Agent": UA, "Referer": SITE };
@@ -186,6 +188,21 @@ export async function search(query) {
   const out = { arr: [], seen: new Set() };
   if (!q) return out.arr;
   try {
+    const data = await listing(SITE + "?s=" + encodeURIComponent(q));
+    for (const it of data.items) {
+      if (out.seen.has(it.id)) continue;
+      out.seen.add(it.id);
+      out.arr.push(it);
+    }
+    if (data.next) {
+      out.arr.push({
+        id: "q.more", ref: qRef(q), kind: "series",
+        title: "Ver todos los resultados",
+        overview: "Resultados para: " + q
+      });
+    }
+  } catch (e) {}
+  try {
     const j = await json("buscar?tipo=videos&q=" + encodeURIComponent(q));
     for (const v of (j.videos || [])) vItem(v, out);
   } catch (e) {}
@@ -199,16 +216,13 @@ export async function search(query) {
 const ROWS = [
   ["new", "Recien subidos", "", "h:new"],
   ["tre", "Tendencias", "trending/", "t:trending"],
-  ["pop", "Populares", "?filter=popular", "f:popular"],
   ["vis", "Mas vistos", "?filter=most-viewed", "f:most-viewed"],
   ["lar", "Mas largos", "?filter=longest", "f:longest"],
-  ["com", "Mas comentados", "?filter=most-commented", "f:most-commented"],
   ["mex", "Mexicanas", "colegialas-mexicanas/", "c:colegialas-mexicanas"],
   ["cas", "Porno casero", "porno-casero/", "c:porno-casero"],
   ["cul", "Culonas", "culonas/", "c:culonas"],
   ["jov", "Jovencitas", "jovencitas-xxx/", "c:jovencitas-xxx"],
-  ["ama", "Amateur mexicano", "amateur-mexicano/", "c:amateur-mexicano"],
-  ["xv", "XVideos", "paginas-porno/xvideos/", "c:paginas-porno/xvideos"]
+  ["ama", "Amateur mexicano", "amateur-mexicano/", "c:amateur-mexicano"]
 ];
 
 export async function home() {
@@ -240,6 +254,14 @@ export async function browse(ref, cursor) {
     if (j.mas) res.next = String(page + 1);
     return res;
   }
+  if (r.indexOf("q:") === 0) {
+    const term = unb64u(r.slice(2));
+    const url = SITE + (page > 1 ? "page/" + page + "/" : "") + "?s=" + encodeURIComponent(term);
+    const data = await listing(url);
+    const res = { items: data.items };
+    if (data.next) res.next = String(page + 1);
+    return res;
+  }
   let url;
   if (r.indexOf("c:") === 0) {
     url = SITE + r.slice(2) + "/" + (page > 1 ? "page/" + page + "/" : "");
@@ -252,23 +274,28 @@ export async function browse(ref, cursor) {
   }
   const data = await listing(url);
   const res = { items: data.items };
-  if (r === "t:trending") {
-    if (page === 1) res.next = "2";
-  } else if (data.next || data.items.length >= 8) {
-    res.next = String(page + 1);
-  }
+  if (data.next) res.next = String(page + 1);
   return res;
 }
 
 export async function episodes(ref) {
-  if (String(ref).indexOf("s:") === 0) {
-    return { episodes: [{ season: 1, number: 1, ref: String(ref).split("#")[0] + "#1", title: "Short" }] };
+  if (String(ref).indexOf("q:") === 0) {
+    const term = unb64u(String(ref).slice(2));
+    const data = await listing(SITE + "?s=" + encodeURIComponent(term));
+    const eps = data.items.map(function (it, i) {
+      return { number: i + 1, ref: it.ref, title: it.title };
+    });
+    if (!eps.length) throw kino.error("not_found", "Sin resultados");
+    return { episodes: eps };
   }
-  const slug = String(ref).replace(/^v:/, "").split("#")[0];
+  if (String(ref).indexOf("s:") === 0) {
+    return { episodes: [{ number: 1, ref: ref, title: "Short" }] };
+  }
+  const slug = String(ref).replace(/^v:/, "");
   const h = await pageHtml(slug);
-  const eps = [{ season: 1, number: 1, ref: "v:" + slug + "#1", title: "Completo" }];
+  const eps = [{ number: 1, ref: "v:" + slug, title: "Completo" }];
   const sm = h.match(/colegialasdeverdad\.com\/shorts\/([a-z0-9-]+)\//);
-  if (sm) eps.push({ season: 1, number: 2, ref: "s:" + sm[1] + "#2", title: "Short" });
+  if (sm) eps.push({ number: 2, ref: "s:" + sm[1], title: "Short" });
   return { episodes: eps };
 }
 
@@ -312,7 +339,7 @@ async function videoUrl(slug) {
 }
 
 export async function resolve(ref) {
-  const r = String(ref).split("#")[0];
+  const r = String(ref);
   if (r.indexOf("s:") === 0) {
     const slug = r.slice(2);
     const buf = await playlist(slug);
