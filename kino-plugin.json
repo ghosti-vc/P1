@@ -1,8 +1,10 @@
+
 {
   "id": "colegialasdeverdad",
   "name": "Colegialas de Verdad",
   "version": "1.0.0",
   "apiVersion": 13,
+  "entry": "plugin.js",
   "description": "Catálogo y reproducción de colegialasdeverdad.com: videos completos y shorts.",
   "author": "Venice",
   "categories": ["adult"],
