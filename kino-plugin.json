@@ -2,7 +2,7 @@
 {
   "id": "colegialasdeverdad",
   "name": "Colegialas de Verdad",
-  "version": "2.2.4",
+  "version": "3.2.4",
   "apiVersion": 13,
   "entry": "plugin.js",
   "description": "Catálogo y reproducción de colegialasdeverdad.com: videos completos y shorts.",
