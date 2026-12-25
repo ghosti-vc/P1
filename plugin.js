@@ -70,7 +70,14 @@ function mins(d) {
   return Math.max(1, Math.round(s / 60));
 }
 
-function qRef(q) { return "q:" + b64u(q); }
+function qOf(query) {
+  let s = "";
+  if (typeof query === "string") s = query;
+  else if (query) s = String(query.q || query.query || query.term || "");
+  return s.trim().replace(/-+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function qRef(q) { return "q:" + b64u(qOf(q)); }
 
 async function req(url, opt) {
   const o = opt || {};
@@ -124,7 +131,7 @@ function sItem(s, out) {
 
 function parseCards(html) {
   const out = { arr: [], seen: new Set() };
-  const parts = html.split('<div class="--card');
+  const parts = String(html).split('<div class="--card');
   for (let i = 1; i < parts.length; i++) {
     const c = parts[i];
     const h = c.match(/href="https:\/\/colegialasdeverdad\.com\/([a-z0-9-]+)\/"/);
@@ -147,11 +154,32 @@ function parseCards(html) {
   return out.arr;
 }
 
+function parseShorts(html) {
+  const out = { arr: [], seen: new Set() };
+  const parts = String(html).split('<div class="swiper-slide cdev-short');
+  for (let i = 1; i < parts.length; i++) {
+    const c = parts[i];
+    const h = c.match(/href="https:\/\/colegialasdeverdad\.com\/shorts\/([a-z0-9-]+)\//);
+    if (!h) continue;
+    const slug = h[1];
+    const id = "s." + slug;
+    if (out.seen.has(id)) continue;
+    const img = c.match(/src="([^"]+)"/);
+    const alt = c.match(/alt="([^"]*)"/);
+    out.seen.add(id);
+    out.arr.push({
+      id: id, ref: "s:" + slug, kind: "series",
+      title: dec((alt && alt[1]) || slug), poster: img ? img[1] : undefined
+    });
+  }
+  return out.arr;
+}
+
 async function listing(url) {
   const r = await req(url);
-  if (r.status !== 200) return { items: [], next: false };
+  if (r.status !== 200) return { items: [], next: false, html: "" };
   const h = await r.text();
-  return { items: parseCards(h), next: /rel=["']next["']/.test(h) };
+  return { items: parseCards(h), next: /rel=["']next["']/.test(h), html: h };
 }
 
 async function pageHtml(slug) {
@@ -184,24 +212,30 @@ async function playlist(slug) {
 }
 
 export async function search(query) {
-  const q = String((query && query.q) || "").trim();
+  const q = qOf(query);
   const out = { arr: [], seen: new Set() };
   if (!q) return out.arr;
-  try {
-    const data = await listing(SITE + "?s=" + encodeURIComponent(q));
-    for (const it of data.items) {
+  const add = function (arr) {
+    for (const it of arr) {
       if (out.seen.has(it.id)) continue;
       out.seen.add(it.id);
       out.arr.push(it);
     }
-    if (data.next) {
-      out.arr.push({
-        id: "q.more", ref: qRef(q), kind: "series",
-        title: "Ver todos los resultados",
-        overview: "Resultados para: " + q
-      });
-    }
-  } catch (e) {}
+  };
+  let data = { items: [], next: false, html: "" };
+  try { data = await listing(SITE + "search/" + encodeURIComponent(q) + "/"); } catch (e) {}
+  if (!data.items.length) {
+    try { data = await listing(SITE + "?s=" + encodeURIComponent(q)); } catch (e) {}
+  }
+  add(parseShorts(data.html));
+  add(data.items);
+  if (data.next) {
+    out.arr.push({
+      id: "q.more", ref: qRef(q), kind: "series",
+      title: "Ver todos los resultados",
+      overview: "Resultados para: " + q
+    });
+  }
   try {
     const j = await json("buscar?tipo=videos&q=" + encodeURIComponent(q));
     for (const v of (j.videos || [])) vItem(v, out);
@@ -213,20 +247,31 @@ export async function search(query) {
   return out.arr;
 }
 
+const CATS = { xv: "paginas-porno/xvideos" };
+
 const ROWS = [
   ["new", "Recien subidos", "", "h:new"],
   ["tre", "Tendencias", "trending/", "t:trending"],
   ["vis", "Mas vistos", "?filter=most-viewed", "f:most-viewed"],
   ["lar", "Mas largos", "?filter=longest", "f:longest"],
+  ["com", "Mas comentados", "?filter=most-commented", "f:most-commented"],
   ["mex", "Mexicanas", "colegialas-mexicanas/", "c:colegialas-mexicanas"],
   ["cas", "Porno casero", "porno-casero/", "c:porno-casero"],
   ["cul", "Culonas", "culonas/", "c:culonas"],
   ["jov", "Jovencitas", "jovencitas-xxx/", "c:jovencitas-xxx"],
-  ["ama", "Amateur mexicano", "amateur-mexicano/", "c:amateur-mexicano"]
+  ["ama", "Amateur mexicano", "amateur-mexicano/", "c:amateur-mexicano"],
+  ["xv", "XVideos", "paginas-porno/xvideos/", "c:xv"]
 ];
+
+const TERMS = ["chavita", "culona", "profe", "prima", "prepa", "casero", "mexicana", "vecina"];
 
 export async function home() {
   const rows = [];
+  const sug = [];
+  for (const t of TERMS) {
+    sug.push({ id: "q." + t, ref: qRef(t), kind: "series", title: "Buscar: " + t });
+  }
+  rows.push({ id: "bus", title: "Buscar", ref: qRef(TERMS[0]), items: sug });
   try {
     const j = await json("shorts?pestana=trending&pagina=1");
     const out = { arr: [], seen: new Set() };
@@ -256,15 +301,19 @@ export async function browse(ref, cursor) {
   }
   if (r.indexOf("q:") === 0) {
     const term = unb64u(r.slice(2));
-    const url = SITE + (page > 1 ? "page/" + page + "/" : "") + "?s=" + encodeURIComponent(term);
-    const data = await listing(url);
-    const res = { items: data.items };
+    const base = SITE + "search/" + encodeURIComponent(term) + "/";
+    let data = await listing(page > 1 ? base + "page/" + page + "/" : base);
+    if (!data.items.length && page === 1) {
+      data = await listing(SITE + "?s=" + encodeURIComponent(term));
+    }
+    const res = { items: parseShorts(data.html).concat(data.items) };
     if (data.next) res.next = String(page + 1);
     return res;
   }
   let url;
   if (r.indexOf("c:") === 0) {
-    url = SITE + r.slice(2) + "/" + (page > 1 ? "page/" + page + "/" : "");
+    const key = r.slice(2);
+    url = SITE + (CATS[key] || key) + "/" + (page > 1 ? "page/" + page + "/" : "");
   } else if (r === "t:trending") {
     url = SITE + "trending/" + (page > 1 ? "page/" + page + "/" : "");
   } else if (r.indexOf("f:") === 0) {
@@ -281,8 +330,10 @@ export async function browse(ref, cursor) {
 export async function episodes(ref) {
   if (String(ref).indexOf("q:") === 0) {
     const term = unb64u(String(ref).slice(2));
-    const data = await listing(SITE + "?s=" + encodeURIComponent(term));
-    const eps = data.items.map(function (it, i) {
+    let data = await listing(SITE + "search/" + encodeURIComponent(term) + "/");
+    if (!data.items.length) data = await listing(SITE + "?s=" + encodeURIComponent(term));
+    const all = parseShorts(data.html).concat(data.items);
+    const eps = all.map(function (it, i) {
       return { number: i + 1, ref: it.ref, title: it.title };
     });
     if (!eps.length) throw kino.error("not_found", "Sin resultados");
