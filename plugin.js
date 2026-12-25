@@ -338,9 +338,8 @@ export async function read(arg) {
   const end = Math.min(offset + length, size) - 1;
   const r = await req(url, { headers: { Range: "bytes=" + offset + "-" + end } });
   if (r.status !== 206 && r.status !== 200) throw kino.error("network", "HTTP " + r.status);
-  let u8;
-  if (typeof r.arrayBuffer === "function") u8 = new Uint8Array(await r.arrayBuffer());
-  else u8 = fromB64(await r.base64());
-  if (u8.length > length) u8 = u8.subarray(0, length);
-  return { bytes: b64(u8) };
+  let out = r.base64();
+  const max = Math.ceil(length / 3) * 4;
+  if (out.length > max) out = out.slice(0, max);
+  return { bytes: out };
 }
