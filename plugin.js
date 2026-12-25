@@ -1,4 +1,5 @@
-
+cd ~/cdev/p
+cat > plugin.js <<'EOF'
 const API = "https://colegialasdeverdad.com/wp-json/cdev/v1/";
 const SITE = "https://colegialasdeverdad.com/";
 const PLAYER = "https://colegialasdeverdad.vip/index.php";
@@ -41,6 +42,14 @@ function fromB64(s) {
 
 function b64u(s) {
   return b64(enc(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function dec(s) {
+  return String(s)
+    .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(Number(n)); })
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ")
+    .replace(/&hellip;/g, "\u2026").replace(/&laquo;/g, "\u00ab").replace(/&raquo;/g, "\u00bb");
 }
 
 function slugOf(u) {
@@ -91,7 +100,7 @@ function vItem(v, out) {
   if (!slug || out.seen.has(slug)) return;
   out.seen.add(slug);
   out.arr.push({
-    id: slug, ref: "v:" + slug, title: v.titulo, kind: "series",
+    id: slug, ref: "v:" + slug, title: dec(v.titulo || slug), kind: "series",
     poster: v.imagen || undefined, overview: v.categoria || undefined,
     runtimeMinutes: mins(v.duracion)
   });
@@ -104,9 +113,40 @@ function sItem(s, out) {
   if (out.seen.has(id)) return;
   out.seen.add(id);
   out.arr.push({
-    id: id, ref: "s:" + slug, title: s.titulo, kind: "series",
+    id: id, ref: "s:" + slug, title: dec(s.titulo || slug), kind: "series",
     poster: s.poster || s.imagen || undefined, runtimeMinutes: mins(s.duracion)
   });
+}
+
+function parseCards(html) {
+  const out = { arr: [], seen: new Set() };
+  const parts = html.split('<div class="--card');
+  for (let i = 1; i < parts.length; i++) {
+    const c = parts[i];
+    const h = c.match(/href="https:\/\/colegialasdeverdad\.com\/([a-z0-9-]+)\/"/);
+    if (!h) continue;
+    const slug = h[1];
+    if (slug === "shorts" || slug === "categorias" || slug === "etiquetas" || slug === "trending") continue;
+    if (out.seen.has(slug)) continue;
+    const img = c.match(/<img[^>]+src="([^"]+)"/);
+    const alt = c.match(/alt="([^"]*)"/);
+    const h3 = c.match(/<h3>([^<]*)<\/h3>/);
+    const dur = c.match(/--th-i">([0-9:]+)</);
+    out.seen.add(slug);
+    out.arr.push({
+      id: slug, ref: "v:" + slug, kind: "series",
+      title: dec((h3 && h3[1]) || (alt && alt[1]) || slug),
+      poster: img ? img[1] : undefined,
+      runtimeMinutes: mins(dur && dur[1])
+    });
+  }
+  return out.arr;
+}
+
+async function listing(url) {
+  const r = await req(url);
+  if (r.status !== 200) return [];
+  return parseCards(await r.text());
 }
 
 async function pageHtml(slug) {
@@ -153,37 +193,64 @@ export async function search(query) {
   return out.arr;
 }
 
+const ROWS = [
+  ["new", "Recien subidos", "", ""],
+  ["tre", "Tendencias", "trending/", "t:trending"],
+  ["vis", "Mas vistos", "?filter=most-viewed", "f:most-viewed"],
+  ["lar", "Mas largos", "?filter=longest", "f:longest"],
+  ["mex", "Mexicanas", "colegialas-mexicanas/", "c:colegialas-mexicanas"],
+  ["cas", "Porno casero", "porno-casero/", "c:porno-casero"],
+  ["cul", "Culonas", "culonas/", "c:culonas"],
+  ["jov", "Jovencitas", "jovencitas-xxx/", "c:jovencitas-xxx"],
+  ["ama", "Amateur mexicano", "amateur-mexicano/", "c:amateur-mexicano"]
+];
+
 export async function home() {
   const rows = [];
-  const add = async function (id, title, path, kind, ref) {
+  try {
+    const j = await json("shorts?pestana=trending&pagina=1");
+    const out = { arr: [], seen: new Set() };
+    for (const s of (j.items || [])) sItem(s, out);
+    if (out.arr.length) rows.push({ id: "sho", title: "Shorts", ref: "s:shorts", items: out.arr });
+  } catch (e) {}
+  for (const r of ROWS) {
     try {
-      const j = await json(path);
-      const out = { arr: [], seen: new Set() };
-      if (kind === "s") for (const s of (j.items || [])) sItem(s, out);
-      else for (const v of (j.videos || [])) vItem(v, out);
-      if (!out.arr.length) return;
-      const row = { id: id, title: title, items: out.arr };
-      if (ref) row.ref = ref;
+      const items = await listing(SITE + r[2]);
+      if (!items.length) continue;
+      const row = { id: r[0], title: r[1], items: items };
+      if (r[3]) row.ref = r[3];
       rows.push(row);
     } catch (e) {}
-  };
-  await add("shorts", "Shorts", "shorts?pestana=trending&pagina=1", "s", "");
-  await add("mex", "Mexicanas", "shorts?categoria=colegialas-mexicanas&pagina=1", "s", "c:colegialas-mexicanas");
-  await add("cas", "Porno casero", "shorts?categoria=porno-casero&pagina=1", "s", "c:porno-casero");
-  await add("cul", "Culonas", "shorts?categoria=culonas&pagina=1", "s", "c:culonas");
-  await add("jov", "Jovencitas", "shorts?categoria=jovencitas-xxx&pagina=1", "s", "c:jovencitas-xxx");
-  await add("ama", "Amateur mexicano", "shorts?categoria=amateur-mexicano&pagina=1", "s", "c:amateur-mexicano");
+  }
   return rows;
 }
 
 export async function browse(ref, cursor) {
-  const slug = String(ref || "").replace(/^c:/, "");
+  const r = String(ref || "");
   const page = Math.max(1, Number(cursor || "1") || 1);
-  const j = await json("shorts?categoria=" + encodeURIComponent(slug) + "&pagina=" + page);
-  const out = { arr: [], seen: new Set() };
-  for (const s of (j.items || [])) sItem(s, out);
-  const res = { items: out.arr };
-  if (j.mas) res.next = String(page + 1);
+  let items = [];
+  if (r === "s:shorts") {
+    const j = await json("shorts?pestana=trending&pagina=" + page);
+    const out = { arr: [], seen: new Set() };
+    for (const s of (j.items || [])) sItem(s, out);
+    items = out.arr;
+    const res = { items: items };
+    if (j.mas) res.next = String(page + 1);
+    return res;
+  }
+  let url;
+  if (r.indexOf("c:") === 0) {
+    url = SITE + r.slice(2) + "/" + (page > 1 ? "page/" + page + "/" : "");
+  } else if (r === "t:trending") {
+    url = SITE + "trending/" + (page > 1 ? "page/" + page + "/" : "");
+  } else if (r.indexOf("f:") === 0) {
+    url = SITE + "?filter=" + r.slice(2) + (page > 1 ? "&paged=" + page : "");
+  } else {
+    url = SITE + (page > 1 ? "page/" + page + "/" : "");
+  }
+  items = await listing(url);
+  const res = { items: items };
+  if (items.length >= 10) res.next = String(page + 1);
   return res;
 }
 
@@ -272,3 +339,6 @@ export async function read(arg) {
   if (u8.length > length) u8 = u8.subarray(0, length);
   return { bytes: b64(u8) };
 }
+EOF
+cp plugin.js t.mjs && node --check t.mjs && echo SINTAXIS_OK
+node ~/kino/kit/sdk/validate.mjs ~/cdev/p
