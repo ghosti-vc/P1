@@ -1,3 +1,5 @@
+mkdir -p ~/cdev/p && cd ~/cdev/p
+cat > plugin.js <<'EOF'
 const API = "https://colegialasdeverdad.com/wp-json/cdev/v1/";
 const SITE = "https://colegialasdeverdad.com/";
 const PLAYER = "https://colegialasdeverdad.vip/index.php";
@@ -123,17 +125,15 @@ async function pageHtml(slug) {
 async function playlist(slug) {
   const c = plists.get(slug);
   if (c) return c;
-  const j = await json("shorts?pagina=1&buscar=" + encodeURIComponent(slug));
-  const list = j.items || [];
-  let src = "";
-  for (const it of list) {
-    if (slugOf(it.enlace) === slug) { src = it.src; break; }
-  }
-  if (!src && list.length) src = list[0].src;
-  if (!src) throw kino.error("not_found", "Short no disponible");
-  const r = await req(src);
-  if (r.status !== 200) throw kino.error("network", "HTTP " + r.status);
-  const buf = enc(rewrite(await r.text(), src));
+  const r = await req(SITE + "shorts/" + slug + "/");
+  if (r.status !== 200) throw kino.error("not_found", "Short no disponible");
+  const h = await r.text();
+  const m = h.match(/https:\/\/cdn\.colegialasdeverdad\.vip\/shorts\/[^"'\s<>]+\.m3u8/);
+  if (!m) throw kino.error("not_found", "Sin origen del short");
+  const src = m[0].replace(/&amp;/g, "&");
+  const pr = await req(src);
+  if (pr.status !== 200) throw kino.error("network", "HTTP " + pr.status);
+  const buf = enc(rewrite(await pr.text(), src));
   if (plists.size > 30) plists.clear();
   plists.set(slug, buf);
   return buf;
@@ -273,3 +273,4 @@ export async function read(arg) {
   if (u8.length > length) u8 = u8.subarray(0, length);
   return { bytes: b64(u8) };
 }
+EOF
