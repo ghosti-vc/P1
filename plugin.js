@@ -43,6 +43,10 @@ function b64u(s) {
   return b64(enc(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function unb64u(s) {
+  return new TextDecoder().decode(fromB64(String(s).replace(/-/g, "+").replace(/_/g, "/")));
+}
+
 function dec(s) {
   return String(s)
     .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(Number(n)); })
@@ -313,24 +317,26 @@ export async function resolve(ref) {
   }
   const slug = r.replace(/^v:/, "");
   const rec = await videoUrl(slug);
-  return { source: "plugin", handle: "v1." + b64u(rec.url), size: rec.size, mime: "video/mp4" };
+  return { source: "plugin", handle: "v1." + rec.size + "." + b64u(rec.url), size: rec.size, mime: "video/mp4" };
 }
 
 export async function read(arg) {
   const handle = String(arg.handle);
   const offset = Number(arg.offset) || 0;
   const length = Number(arg.length) || 0;
-  const dot = handle.indexOf(".");
-  const tag = handle.slice(0, dot);
-  const key = handle.slice(dot + 1);
+  const a = handle.indexOf(".");
+  const tag = handle.slice(0, a);
   if (tag === "s1") {
-    const buf = await playlist(key);
+    const buf = await playlist(handle.slice(a + 1));
     return { bytes: b64(buf.subarray(offset, offset + length)) };
   }
-  const rec = await videoUrl(key);
-  if (offset >= rec.size) return { bytes: "" };
-  const end = Math.min(offset + length, rec.size) - 1;
-  const r = await req(rec.url, { headers: { Range: "bytes=" + offset + "-" + end } });
+  const b = handle.indexOf(".", a + 1);
+  const size = Number(handle.slice(a + 1, b));
+  const url = unb64u(handle.slice(b + 1));
+  if (!(size > 0) || !url) throw kino.error("bad_request", "handle invalido");
+  if (offset >= size) return { bytes: "" };
+  const end = Math.min(offset + length, size) - 1;
+  const r = await req(url, { headers: { Range: "bytes=" + offset + "-" + end } });
   if (r.status !== 206 && r.status !== 200) throw kino.error("network", "HTTP " + r.status);
   let u8;
   if (typeof r.arrayBuffer === "function") u8 = new Uint8Array(await r.arrayBuffer());
